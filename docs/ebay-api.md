@@ -37,6 +37,11 @@ straight into eBay listings.
 
 ## Architecture
 
+> **Listings tool (bulk end / reprice through an approval queue):** see
+> [ebay-listings-tool.md](ebay-listings-tool.md) — `listing_actions` (030),
+> the read-only listing sync, `POST/GET /api/ebay/actions`,
+> `POST /api/ebay/listings/sync`, `GET /api/ebay/listings/synced`.
+
 ```
 Yoshi / curl ──x-api-key──► /api/ebay/*  (Next.js route handlers, Vercel)
 Vercel Cron ──Bearer──────► /api/ebay/cron/sync
@@ -68,6 +73,8 @@ eBay ─────────────────────► /api/eba
 | `fulfillment.ts` | orders |
 | `browse.ts`, `insights.ts`, `comps.ts` | comps |
 | `sync/` | sold-order sync: `plan.ts` (pure), `run.ts`, `supabase-repo.ts` |
+| `listing-sync/` | read-only listing mirror into `ebay_listings`: `plan.ts` (pure), `run.ts`, `supabase-repo.ts` ([listings tool](ebay-listings-tool.md)) |
+| `listing-actions/` | propose / read the `listing_actions` queue; no eBay calls ([listings tool](ebay-listings-tool.md)) |
 | `account-deletion.ts` | eBay Marketplace Account Deletion challenge |
 
 **Auth model.** `proxy.ts` gates the dashboard behind Supabase login but
