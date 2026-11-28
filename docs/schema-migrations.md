@@ -25,6 +25,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `027_inventory.sql` | `027_inventory` (20261127193357) | Applied in prod after the 2026-11-27 dump. |
 | `028_sealed_products.sql` | `028_sealed_products` (20261128103608) | Applied in prod on 2026-11-28. |
 | `029_inventory_locations.sql` | `029_inventory_locations` (20261128110343) | Applied in prod on 2026-11-28. |
+| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1 (PR #50). Needs 024 and 027 (both live); does not need 029. Needs Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -132,6 +133,27 @@ The web app works before this is applied: the inventory page falls back to
 the distinct locations of cards and bulk lots, and "+ Add spot" keeps the new
 name on the card only (see docs/DECISIONS.md, "Location spots are a small
 table").
+
+## Applying 030
+
+Not applied. Waits for Johnny's go-ahead after the PR is reviewed. Needs
+024 and 027 (both live); does not need 026, 028 or 029. 029 is already
+applied in prod (20261128110343); 030 has no ordering constraint against it.
+
+1. Apply `schema/030_ebay_listing_actions.sql` with `apply_migration`, name
+   **`030_ebay_listing_actions`**, query = the file's contents verbatim. It
+   is idempotent. It adds a `unique (environment, listing_id)` constraint on
+   `ebay_listings`, which is empty in prod, so it cannot collide.
+2. Verify:
+   ```sql
+   select is_nullable from information_schema.columns
+    where table_name = 'ebay_listings' and column_name = 'sku';          -- YES
+   select tgname from pg_trigger where tgrelid = 'listing_actions'::regclass and not tgisinternal;
+     -- listing_actions_log_event, _no_delete, _pc_guard, _state_guard
+   select policyname, roles, cmd from pg_policies where tablename = 'listing_actions';
+     -- own_listing_actions_select, {authenticated}, SELECT
+   select * from listing_action_batches;                                 -- 0 rows
+   ```
 
 ## New migrations from here
 

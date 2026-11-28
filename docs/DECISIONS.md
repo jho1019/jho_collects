@@ -880,3 +880,60 @@ estimate" rule leaves it alone; clearing the value clears all three. The
 category control writes only `business` / `pc`; choosing PC also writes
 `intent = null` (`cards_intent_null_for_pc`), and the PC guard still has the
 final say for listed / sold cards.
+
+## eBay listing changes go through an approval queue; approval lives in Bowser Jr.'s chat
+
+`schema/030` adds `listing_actions`: every end / reprice (later relist /
+create) is a row an agent proposes, Johnny approves, and only the server-side
+executor (phase 2) runs. Phase 1 has no code path that writes to eBay.
+
+There is no approval UI. Johnny approves in Bowser Jr.'s chat, and Bowser Jr.
+records it with a connector UPDATE (`status = 'approved'`, `approved_by =
+'johnny'`, `approval_ref` = a reference to his message). An `auth.uid()`
+check was considered and dropped: the connector is not Johnny's session, so
+it would either block every approval or prove nothing. The database
+therefore cannot prove Johnny approved; the controls are the required,
+immutable `approval_ref`, an append-only `listing_action_events` log, and a
+status machine enforced by trigger for every role: insert only as
+`proposed`, payload immutable after insert (an approval cannot be
+re-pointed), executor-only transitions behind a transaction-local flag that
+only `listing_action_claim()` / `listing_action_finish()` set, terminal
+states frozen, no deletes. This is a guard against mistakes and casual agent
+misuse, not a security boundary: privileged raw SQL can still set the flag or
+disable triggers. Agents never get the service-role key or eBay tokens.
+
+Agents use HTTPS routes with `x-api-key` (the Yoshi pattern), not a new
+connector or edge function, because the eBay client and token refresh
+already live in the Next app. Direct inserts through the connector are
+allowed and equally guarded, minus the preview.
+
+Ending a `pc` card's listing is allowed (it protects the card); create /
+relist / reprice of a `pc` card is blocked by trigger, re-checked on
+approval and, in phase 2, by the executor. Open for Johnny to confirm. The
+listing sync links pc cards in `ebay_listings.card_id` so the guard can see
+them; the readers that must ignore pc cards still filter them.
+
+One execution per action id (compare-and-swap claim); a failed action is
+never auto-retried. At most one open action per (environment, action,
+target). See `docs/ebay-listings-tool.md`.
+
+## The listing mirror marks a listing ended only after a complete, non-empty read
+
+The read-only listing sync mirrors every active listing (legacy Trading and
+Inventory) into `ebay_listings`. A published row eBay stops returning is an
+ended candidate, but it is marked `ended` only when every GetMyeBaySelling
+page was read and eBay returned at least one active listing. A read of zero
+listings while the mirror holds published ones is treated as a bad read
+(`ended_refused: empty_fetch`), never as "everything ended". The sync is a
+dry run unless `dry_run=false` is passed, and it writes `ebay_listings` only.
+
+`ebay_listings.sku` became nullable (legacy listings may have none) and
+`(environment, listing_id)` became a full UNIQUE constraint rather than a
+partial index, because PostgREST's `on_conflict` cannot target a partial
+index; NULLs are distinct, so the meaning is the same.
+
+## The listings-tool migration is `030`, not `029`
+
+`029_inventory_locations.sql` is the card editor's migration, merged on main
+(PR #48; not applied yet, per `docs/schema-migrations.md`). `030` does not
+depend on it (only on 024 and 027), so the two can be applied in either order.

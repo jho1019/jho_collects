@@ -3,11 +3,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getEbayConfig, SCOPE_BASE, type Env } from "./config";
 import { fetchOrders } from "./fulfillment";
 import { EbayRest, type FetchLike } from "./http";
+import { filterStatus, fromTrading, inventoryListings, mergeListings } from "./listings";
+import type { ListingSyncDeps } from "./listing-sync/run";
+import { supabaseListingSyncRepo } from "./listing-sync/supabase-repo";
 import { getAppToken } from "./oauth";
 import { supabaseTokenStore } from "./store";
 import { supabaseSyncRepo } from "./sync/supabase-repo";
 import type { SyncDeps } from "./sync/run";
 import { getUserAccessToken } from "./tokens";
+import { getActiveListingsPaged } from "./trading";
 
 // Per-request wiring for route handlers. Reads env at call time (never at
 // import), so `next build` needs no eBay or service-role secrets.
@@ -42,5 +46,31 @@ export function syncDeps(ctx: EbayContext): SyncDeps {
     environment: ctx.config.environment,
     repo: supabaseSyncRepo(ctx.db, ctx.env),
     fetchOrders: (since) => fetchOrders(ctx.userRest, { field: "lastmodifieddate", since }),
+  };
+}
+
+/** Pages of 200 the listing sync reads from GetMyeBaySelling (5,000 listings). */
+export const LISTING_SYNC_MAX_TRADING_PAGES = 25;
+
+/**
+ * Read-only listing sync wiring. The eBay calls here are READS: Inventory
+ * API GETs (inventory_item, offer?sku=) and Trading GetMyeBaySelling.
+ */
+export function listingSyncDeps(ctx: EbayContext): ListingSyncDeps {
+  const env = ctx.config.environment;
+  return {
+    environment: env,
+    repo: supabaseListingSyncRepo(ctx.db, ctx.env),
+    async fetchListings() {
+      const [inv, trading] = await Promise.all([
+        inventoryListings(ctx.userRest, env),
+        getActiveListingsPaged({
+          endpoint: ctx.config.endpoints.trading, fetch: ctx.fetch, token: ctx.userToken,
+          maxPages: LISTING_SYNC_MAX_TRADING_PAGES,
+        }),
+      ]);
+      const listings = filterStatus(mergeListings(inv, fromTrading(trading.items, env)), "active");
+      return { listings, complete: trading.complete, fetched: { inventory: inv.length, trading: trading.items.length } };
+    },
   };
 }

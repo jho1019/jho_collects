@@ -28,6 +28,8 @@ export interface TradingListing {
   listingType: string | null;
   startTime: string | null;
   url: string | null;
+  /** Watchers (requested with IncludeWatchCount). Null when eBay omits it. */
+  watchCount: number | null;
 }
 
 function decode(s: string): string {
@@ -91,6 +93,7 @@ export function parseActiveList(xml: string): { items: TradingListing[]; totalPa
       listingType: tag(it, "ListingType"),
       startTime: tag(details, "StartTime"),
       url: tag(details, "ViewItemURL"),
+      watchCount: num(tag(it, "WatchCount")),
     };
   });
   const pagination = raw(active, "PaginationResult");
@@ -102,6 +105,7 @@ export function activeListRequest(page: number): string {
 <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
   <ActiveList>
     <Include>true</Include>
+    <IncludeWatchCount>true</IncludeWatchCount>
     <Pagination><EntriesPerPage>${ENTRIES_PER_PAGE}</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination>
   </ActiveList>
   <DetailLevel>ReturnAll</DetailLevel>
@@ -109,14 +113,29 @@ export function activeListRequest(page: number): string {
 </GetMyeBaySellingRequest>`;
 }
 
-export async function getActiveListings(o: {
+export interface ActiveListingsOptions {
   endpoint: string;
   fetch: FetchLike;
   token: () => Promise<string>;
   maxPages?: number;
-}): Promise<TradingListing[]> {
+}
+
+export async function getActiveListings(o: ActiveListingsOptions): Promise<TradingListing[]> {
+  return (await getActiveListingsPaged(o)).items;
+}
+
+/**
+ * Same read, plus whether every page was read. `complete: false` means the
+ * account has more than maxPages * 200 active listings and the rest were not
+ * fetched — the listing sync must not treat a missing listing as ended then.
+ */
+export async function getActiveListingsPaged(o: ActiveListingsOptions): Promise<{
+  items: TradingListing[]; totalPages: number; pagesRead: number; complete: boolean;
+}> {
   const out: TradingListing[] = [];
   const maxPages = o.maxPages ?? 10;
+  let totalPages = 1;
+  let pagesRead = 0;
   for (let page = 1; page <= maxPages; page++) {
     const token = await o.token();
     let res: Response;
@@ -138,9 +157,11 @@ export async function getActiveListings(o: {
     }
     const xml = await res.text();
     if (!res.ok && !xml.includes("<Ack>")) throw new EbayApiError(res.status, [], "GetMyeBaySelling");
-    const { items, totalPages } = parseActiveList(xml);
-    out.push(...items);
+    const parsed = parseActiveList(xml);
+    out.push(...parsed.items);
+    totalPages = parsed.totalPages;
+    pagesRead = page;
     if (page >= totalPages) break;
   }
-  return out;
+  return { items: out, totalPages, pagesRead, complete: pagesRead >= totalPages };
 }

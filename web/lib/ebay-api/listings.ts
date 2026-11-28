@@ -31,6 +31,10 @@ export interface Listing {
   quantity_available: number | null;
   status: string; // ACTIVE | UNPUBLISHED | ENDED | ...
   url: string | null;
+  /** Trading only (IncludeWatchCount); null from the Inventory API. */
+  watch_count: number | null;
+  /** Trading StartTime; null from the Inventory API. */
+  listed_at: string | null;
 }
 
 export function itemUrl(env: EbayEnvironment, listingId: string): string {
@@ -55,6 +59,8 @@ export async function inventoryListings(rest: EbayRest, env: EbayEnvironment): P
         quantity_available: o.availableQuantity ?? it.quantity ?? null,
         status,
         url: o.listingId ? itemUrl(env, o.listingId) : null,
+        watch_count: null,
+        listed_at: null,
       });
     }
   }
@@ -73,6 +79,8 @@ export function fromTrading(items: TradingListing[], env: EbayEnvironment): List
     quantity_available: t.quantityAvailable ?? t.quantity,
     status: "ACTIVE",
     url: t.url ?? (t.itemId ? itemUrl(env, t.itemId) : null),
+    watch_count: t.watchCount,
+    listed_at: t.startTime,
   }));
 }
 
@@ -93,7 +101,7 @@ export function mergeListings(a: Listing[], b: Listing[]): Listing[] {
       continue;
     }
     for (const s of l.sources) if (!prev.sources.includes(s)) prev.sources.push(s);
-    for (const k of ["offer_id", "sku", "title", "price", "currency", "quantity_available", "url"] as const) {
+    for (const k of ["offer_id", "sku", "title", "price", "currency", "quantity_available", "url", "watch_count", "listed_at"] as const) {
       if (prev[k] === null || prev[k] === undefined) (prev as unknown as Record<string, unknown>)[k] = l[k];
     }
   }
