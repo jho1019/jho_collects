@@ -25,7 +25,8 @@ Source: read-only dump of the live project on 2026-11-27
 | `027_inventory.sql` | `027_inventory` (20261127193357) | Applied in prod after the 2026-11-27 dump. |
 | `028_sealed_products.sql` | `028_sealed_products` (20261128103608) | Applied in prod on 2026-11-28. |
 | `029_inventory_locations.sql` | `029_inventory_locations` (20261128110343) | Applied in prod on 2026-11-28. |
-| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1 (PR #50). Needs 024 and 027 (both live); does not need 029. Needs Johnny's go-ahead. |
+| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1 (PR #50, merged on main). Needs 024 and 027 (both live); does not need 029. Needs Johnny's go-ahead. |
+| `031_comps_history.sql` | not applied | Comps history (this branch). Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -154,6 +155,32 @@ applied in prod (20261128110343); 030 has no ordering constraint against it.
      -- own_listing_actions_select, {authenticated}, SELECT
    select * from listing_action_batches;                                 -- 0 rows
    ```
+
+## Applying 031
+
+> **Not applied.** Do not apply without Johnny's go-ahead. Needs 027
+> (applied). Does not need 026, 028, 029 or 030, and uses none of 030's
+> objects, so it can be applied before or after 030.
+
+1. Apply `schema/031_comps_history.sql` with `apply_migration`, name
+   **`031_comps_history`**, query = the file's contents verbatim. Safe to
+   run twice. It adds an always-true `unique (id, user_id)` to `cards`
+   (`cards_id_user_uniq`) and changes no rows.
+2. Verify:
+   ```sql
+   select relrowsecurity from pg_class where relname = 'comps_history';   -- true
+   select policyname, roles from pg_policies
+    where tablename = 'comps_history';            -- own_comps_history, {authenticated}
+   select conname from pg_constraint
+    where conname in ('cards_id_user_uniq', 'comps_history_card_owner_fk',
+                      'comps_history_card_source_day_uniq');             -- 3 rows
+   select tgname from pg_trigger
+    where tgname in ('comps_history_sync_card', 'comps_history_set_updated_at');  -- 2 rows
+   select reloptions from pg_class where relname = 'comps_latest';       -- {security_invoker=on}
+   select count(*) from comps_history;                                   -- 0
+   ```
+
+See `docs/comps-history.md` for Bowser's upsert and the 15% query.
 
 ## New migrations from here
 

@@ -935,5 +935,26 @@ index; NULLs are distinct, so the meaning is the same.
 ## The listings-tool migration is `030`, not `029`
 
 `029_inventory_locations.sql` is the card editor's migration, merged on main
-(PR #48; not applied yet, per `docs/schema-migrations.md`). `030` does not
+(PR #48; applied in prod as `20261128110343`, per `docs/schema-migrations.md`). `030` does not
 depend on it (only on 024 and 027), so the two can be applied in either order.
+
+## Comps history is a new table; a trigger copies onto `cards.est_*` unless the source is manual
+
+`schema/031` adds `comps_history`: one dated valuation per card, per source,
+per Pacific day (`unique (card_id, source, computed_on)`), so writers upsert
+and a week-over-week move can be measured. `comps_latest` gives the newest
+row per card and source with `prev_value` and `pct_change`. It is a new
+table, not the 017 `comps` table, which records buying-list observations
+and stays as it is.
+
+`cards.est_value` / `est_value_source` / `est_valued_on` stay the card's
+current value. An AFTER trigger on `comps_history` copies each written row
+onto them, except when the card's `est_value_source` is `'manual'` (the
+card editor's stamp). In that case only the history row is written. This
+lives in the database, not in Bowser's prompt, because there will be several
+writers and the Supabase connector runs as `postgres` and bypasses RLS. A
+convention would not protect Johnny's hand edits. It is the same kind of rule
+as `cards_pc_guard`. Writers no longer set `cards.est_*` directly. Last write
+wins across sources. A composite FK `(card_id, user_id)` (with a new
+always-true `cards_id_user_uniq`) stops a history row from landing under the
+wrong owner. See `docs/comps-history.md`.
