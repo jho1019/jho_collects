@@ -24,6 +24,8 @@ Source: read-only dump of the live project on 2026-11-27
 | `026_profit_views.sql` | not applied | Separate work; still unapplied and untouched. |
 | `027_inventory.sql` | applied | Applied in prod after the 2026-11-27 dump; its version is not copied here. |
 | `028_sealed_products.sql` | not applied yet | Next file. Needs Johnny's go-ahead after its PR is reviewed. |
+| `029_inventory_locations.sql` | — | Reserved by the card-editor branch (unmerged). Not on main. |
+| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1. Independent of 029; needs 024 and 027. Needs Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -105,6 +107,27 @@ Not applied. Waits for Johnny's go-ahead after the PR is reviewed.
    select tgname from pg_trigger
     where tgname in ('sealed_products_pc_guard', 'sealed_products_set_updated_at');  -- 2 rows
    select * from sealed_inventory;                     -- one row, zeroes, estimated_value null
+   ```
+
+## Applying 030
+
+Not applied. Waits for Johnny's go-ahead after the PR is reviewed. Needs
+024 and 027 (both live); does not need 026, 028 or 029, so it can go in
+before or after 029 lands.
+
+1. Apply `schema/030_ebay_listing_actions.sql` with `apply_migration`, name
+   **`030_ebay_listing_actions`**, query = the file's contents verbatim. It
+   is idempotent. It adds a `unique (environment, listing_id)` constraint on
+   `ebay_listings`, which is empty in prod, so it cannot collide.
+2. Verify:
+   ```sql
+   select is_nullable from information_schema.columns
+    where table_name = 'ebay_listings' and column_name = 'sku';          -- YES
+   select tgname from pg_trigger where tgrelid = 'listing_actions'::regclass and not tgisinternal;
+     -- listing_actions_log_event, _no_delete, _pc_guard, _state_guard
+   select policyname, roles, cmd from pg_policies where tablename = 'listing_actions';
+     -- own_listing_actions_select, {authenticated}, SELECT
+   select * from listing_action_batches;                                 -- 0 rows
    ```
 
 ## New migrations from here
