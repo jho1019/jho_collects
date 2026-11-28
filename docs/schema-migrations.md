@@ -22,10 +22,10 @@ Source: read-only dump of the live project on 2026-11-27
 | `024_ebay_api.sql` | **not recorded** | Applied by hand in the SQL editor; objects are live. |
 | `025_card_inventory_fields.sql` | **not recorded** | Applied by hand in the SQL editor; objects are live. |
 | `026_profit_views.sql` | not applied | Separate work; still unapplied and untouched. |
-| `027_inventory.sql` | applied | Applied in prod after the 2026-11-27 dump; its version is not copied here. |
+| `027_inventory.sql` | `027_inventory` (20261127193357) | Applied in prod after the 2026-11-27 dump. |
 | `028_sealed_products.sql` | `028_sealed_products` (20261128103608) | Applied in prod on 2026-11-28. |
-| `029_inventory_locations.sql` | not applied yet | Needs Johnny's go-ahead. Its only prerequisite, 027, is already applied. |
-| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1. Independent of 029 (either order); needs 024 and 027. Needs Johnny's go-ahead. |
+| `029_inventory_locations.sql` | `029_inventory_locations` (20261128110343) | Applied in prod on 2026-11-28. |
+| `030_ebay_listing_actions.sql` | not applied | eBay listings tool phase 1 (PR #50). Needs 024 and 027 (both live); does not need 029. Needs Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -112,9 +112,10 @@ The steps stay as the record.
 
 ## Applying 029
 
-> **Not applied yet.** Needs Johnny's go-ahead. It reads `cards.location` and
-> `bulk_lots` (both from 027); 027 is already applied in prod, so 029 has no
-> pending prerequisite. It does not depend on 028.
+Done: 029 is applied in prod (version 20261128110343, name 029_inventory_locations).
+The steps stay as the record. The seed found no locations in use yet, so the
+table started empty. 029 reads `cards.location` and `bulk_lots` (both from
+027) and does not depend on 028.
 
 1. Apply `schema/029_inventory_locations.sql` with Supabase `apply_migration`,
    name **`029_inventory_locations`**, query = the file's contents verbatim.
@@ -136,8 +137,8 @@ table").
 ## Applying 030
 
 Not applied. Waits for Johnny's go-ahead after the PR is reviewed. Needs
-024 and 027 (both live); does not need 026, 028 or 029. 029 is merged on main
-and not applied yet; 030 can be applied before or after it.
+024 and 027 (both live); does not need 026, 028 or 029. 029 is already
+applied in prod (20261128110343); 030 has no ordering constraint against it.
 
 1. Apply `schema/030_ebay_listing_actions.sql` with `apply_migration`, name
    **`030_ebay_listing_actions`**, query = the file's contents verbatim. It
