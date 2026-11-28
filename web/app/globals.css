@@ -408,6 +408,12 @@ table.tb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   vertical-align: middle;
 }
 .tg-amber { color: var(--color-amber); border-color: var(--color-amber); }
+/* A tag that is a button (inventory "needs cost" / "needs price"): same look,
+   with a ::before hit area of ~44px tall that does not change the row height. */
+.tg-btn { position: relative; background: none; cursor: pointer; line-height: inherit; }
+.tg-btn::before { content: ""; position: absolute; inset: -14px -4px; }
+.tg-btn:hover { background: var(--color-chip-bg); }
+.tg-btn:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 2px; }
 
 /* Inputs: input fill, 1px line, 3px radius, 13px Plex Mono. */
 .field {
@@ -422,6 +428,8 @@ table.tb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .field::placeholder { color: var(--color-ink-muted); opacity: 1; }
 .field.r { text-align: right; font-variant-numeric: tabular-nums; }
 .field:disabled { opacity: 0.5; }
+/* Blank value the owner should fill (card editor: cost, acquired, est value). */
+.field.miss { border-style: dashed; border-color: var(--color-amber); }
 .field:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 2px; }
 .field-sm { padding: 2px 6px; font-size: 12px; }
 select.field { padding-right: 6px; }
