@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fetchOrders, normaliseOrder, sumAmounts } from "../fulfillment";
 import { EbayRest } from "../http";
 import { filterStatus, fromTrading, inventoryListings, mergeListings } from "../listings";
-import { getActiveListings, parseActiveList } from "../trading";
+import { getActiveListings, getActiveListingsPaged, parseActiveList } from "../trading";
 import { jsonRes, mockFetch } from "./helpers";
 
 const ACTIVE_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -18,6 +18,7 @@ const ACTIVE_XML = `<?xml version="1.0" encoding="UTF-8"?>
         <SKU>204-19tvfb</SKU>
         <QuantityAvailable>1</QuantityAvailable>
         <ListingType>FixedPriceItem</ListingType>
+        <WatchCount>3</WatchCount>
       </Item>
       <Item>
         <ItemID>3550099</ItemID>
@@ -34,8 +35,9 @@ describe("Trading GetMyeBaySelling", () => {
   it("parses ActiveList items and decodes entities", () => {
     const { items, totalPages } = parseActiveList(ACTIVE_XML);
     expect(totalPages).toBe(1);
-    expect(items[0]).toMatchObject({ itemId: "3550001", sku: "204-19tvfb", price: "1.25", currency: "USD", quantityAvailable: 1, title: "2025 Donruss #347 Graham Mertz & Friends <RC>" });
-    expect(items[1]).toMatchObject({ itemId: "3550099", sku: null });
+    expect(items[0]).toMatchObject({ itemId: "3550001", sku: "204-19tvfb", price: "1.25", currency: "USD", quantityAvailable: 1, title: "2025 Donruss #347 Graham Mertz & Friends <RC>",
+      watchCount: 3, startTime: "2026-11-01T00:00:00.000Z" });
+    expect(items[1]).toMatchObject({ itemId: "3550099", sku: null, watchCount: null, startTime: null });
   });
 
   it("raises an auth error on Ack=Failure with a token error code", () => {
@@ -52,6 +54,25 @@ describe("Trading GetMyeBaySelling", () => {
       "x-ebay-api-compatibility-level": "1193",
     });
     expect(m.calls[0].body).toContain("<ActiveList>");
+    expect(m.calls[0].body).toContain("<IncludeWatchCount>true</IncludeWatchCount>");
+  });
+
+  it("reports whether every page was read", async () => {
+    const page = (n: number, total: number) => ACTIVE_XML.replace("<TotalNumberOfPages>1</TotalNumberOfPages>", `<TotalNumberOfPages>${total}</TotalNumberOfPages>`).replace("3550001", `355000${n}`);
+    let call = 0;
+    const m = mockFetch().on("POST", "/ws/api.dll", () => new Response(page(++call, 3), { status: 200 }));
+    const all = await getActiveListingsPaged({ endpoint: "https://api.ebay.com/ws/api.dll", fetch: m.fetch, token: async () => "t", maxPages: 5 });
+    expect(all).toMatchObject({ totalPages: 3, pagesRead: 3, complete: true });
+    expect(all.items).toHaveLength(6);
+    call = 0;
+    const cut = await getActiveListingsPaged({ endpoint: "https://api.ebay.com/ws/api.dll", fetch: m.fetch, token: async () => "t", maxPages: 2 });
+    expect(cut).toMatchObject({ totalPages: 3, pagesRead: 2, complete: false });
+  });
+
+  it("does not send any Trading call other than GetMyeBaySelling", async () => {
+    const m = mockFetch().on("POST", "/ws/api.dll", () => new Response(ACTIVE_XML, { status: 200 }));
+    await getActiveListingsPaged({ endpoint: "https://api.ebay.com/ws/api.dll", fetch: m.fetch, token: async () => "t" });
+    expect(m.calls.map((c) => c.headers["x-ebay-api-call-name"])).toEqual(["GetMyeBaySelling"]);
   });
 });
 
@@ -85,7 +106,9 @@ describe("listings", () => {
     const merged = mergeListings(inv, fromTrading(parseActiveList(ACTIVE_XML).items, "production"));
     expect(merged).toHaveLength(2);
     expect(merged[0]).toMatchObject({ listing_id: "3550001", sources: ["inventory", "trading"], offer_id: "11" });
-    expect(merged[1]).toMatchObject({ listing_id: "3550099", sources: ["trading"], offer_id: null });
+    expect(merged[1]).toMatchObject({ listing_id: "3550099", sources: ["trading"], offer_id: null, watch_count: null });
+    // Trading-only fields fill in on the merged inventory row.
+    expect(merged[0]).toMatchObject({ watch_count: 3, listed_at: "2026-11-01T00:00:00.000Z" });
     expect(filterStatus([{ ...merged[0], status: "UNPUBLISHED" }, merged[1]], "active")).toHaveLength(1);
   });
 });
