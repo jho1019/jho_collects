@@ -880,3 +880,24 @@ estimate" rule leaves it alone; clearing the value clears all three. The
 category control writes only `business` / `pc`; choosing PC also writes
 `intent = null` (`cards_intent_null_for_pc`), and the PC guard still has the
 final say for listed / sold cards.
+
+## Comps history is a new table; a trigger copies onto `cards.est_*` unless the source is manual
+
+`schema/031` adds `comps_history`: one dated valuation per card, per source,
+per Pacific day (`unique (card_id, source, computed_on)`), so writers upsert
+and a week-over-week move can be measured. `comps_latest` gives the newest
+row per card and source with `prev_value` and `pct_change`. It is a new
+table, not the 017 `comps` table, which records buying-list observations
+and stays as it is.
+
+`cards.est_value` / `est_value_source` / `est_valued_on` stay the card's
+current value. An AFTER trigger on `comps_history` copies each written row
+onto them, except when the card's `est_value_source` is `'manual'` (the
+card editor's stamp). In that case only the history row is written. This
+lives in the database, not in Bowser's prompt, because there will be several
+writers and the Supabase connector runs as `postgres` and bypasses RLS. A
+convention would not protect Johnny's hand edits. It is the same kind of rule
+as `cards_pc_guard`. Writers no longer set `cards.est_*` directly. Last write
+wins across sources. A composite FK `(card_id, user_id)` (with a new
+always-true `cards_id_user_uniq`) stops a history row from landing under the
+wrong owner. See `docs/comps-history.md`.

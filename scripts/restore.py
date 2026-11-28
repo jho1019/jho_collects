@@ -47,6 +47,8 @@ PLAN = [
     ("transactions", ["id"], True),
     ("cards", ["id"], True),
     ("card_aliases", ["id"], True),
+    # comps_history references cards (composite FK on card_id, user_id).
+    ("comps_history", ["id"], True),
     # sealed_products references transactions.
     ("sealed_products", ["id"], True),
     # buying_list references cards; comps references buying_list.
@@ -176,6 +178,10 @@ def main():
     total_in = total_new = 0
     try:
         conn.run("begin")
+        # 031's trigger copies each comps_history row onto cards.est_*; during a
+        # restore that would replay history over the est_* values just restored
+        # from cards.csv. Transaction-local, so it ends with this restore.
+        conn.run("select set_config('comps_history.sync_cards', 'off', true)")
         for table, conflict_cols, has_id in PLAN:
             seen, new, skipped = restore_table(conn, backup_dir, table, conflict_cols)
             total_in += seen

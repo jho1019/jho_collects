@@ -24,7 +24,9 @@ Source: read-only dump of the live project on 2026-11-27
 | `026_profit_views.sql` | not applied | Separate work; still unapplied and untouched. |
 | `027_inventory.sql` | applied | Applied in prod after the 2026-11-27 dump; its version is not copied here. |
 | `028_sealed_products.sql` | `028_sealed_products` (20261128103608) | Applied in prod on 2026-11-28. |
-| `029_inventory_locations.sql` | not applied yet | Needs Johnny's go-ahead. Its only prerequisite, 027, is already applied. |
+| `029_inventory_locations.sql` | `029_inventory_locations` (20261128110343) | Applied in prod on 2026-11-28. |
+| `030_ebay_listing_actions.sql` | not applied | PR #50, open, not on main yet. |
+| `031_comps_history.sql` | not applied | Comps history (this branch). Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -111,9 +113,8 @@ The steps stay as the record.
 
 ## Applying 029
 
-> **Not applied yet.** Needs Johnny's go-ahead. It reads `cards.location` and
-> `bulk_lots` (both from 027); 027 is already applied in prod, so 029 is the
-> only pending step. It does not depend on 028.
+Done: 029 is applied in prod (version 20261128110343, name
+029_inventory_locations). The steps stay as the record.
 
 1. Apply `schema/029_inventory_locations.sql` with Supabase `apply_migration`,
    name **`029_inventory_locations`**, query = the file's contents verbatim.
@@ -131,6 +132,38 @@ The web app works before this is applied: the inventory page falls back to
 the distinct locations of cards and bulk lots, and "+ Add spot" keeps the new
 name on the card only (see docs/DECISIONS.md, "Location spots are a small
 table").
+
+## 030: eBay listing actions (PR #50)
+
+`schema/030_ebay_listing_actions.sql` belongs to PR #50 (branch
+`feat/ebay-listings-tool`). That PR is open and not merged, and 030 is not
+applied. Its apply steps live with that PR.
+
+## Applying 031
+
+> **Not applied.** Do not apply without Johnny's go-ahead. Needs 027
+> (applied). Does not need 026, 028, 029 or 030, and uses none of 030's
+> objects, so it can be applied before or after 030.
+
+1. Apply `schema/031_comps_history.sql` with `apply_migration`, name
+   **`031_comps_history`**, query = the file's contents verbatim. Safe to
+   run twice. It adds an always-true `unique (id, user_id)` to `cards`
+   (`cards_id_user_uniq`) and changes no rows.
+2. Verify:
+   ```sql
+   select relrowsecurity from pg_class where relname = 'comps_history';   -- true
+   select policyname, roles from pg_policies
+    where tablename = 'comps_history';            -- own_comps_history, {authenticated}
+   select conname from pg_constraint
+    where conname in ('cards_id_user_uniq', 'comps_history_card_owner_fk',
+                      'comps_history_card_source_day_uniq');             -- 3 rows
+   select tgname from pg_trigger
+    where tgname in ('comps_history_sync_card', 'comps_history_set_updated_at');  -- 2 rows
+   select reloptions from pg_class where relname = 'comps_latest';       -- {security_invoker=on}
+   select count(*) from comps_history;                                   -- 0
+   ```
+
+See `docs/comps-history.md` for Bowser's upsert and the 15% query.
 
 ## New migrations from here
 
