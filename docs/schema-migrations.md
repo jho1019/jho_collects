@@ -23,7 +23,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `025_card_inventory_fields.sql` | **not recorded** | Applied by hand in the SQL editor; objects are live. |
 | `026_profit_views.sql` | not applied | Separate work; still unapplied and untouched. |
 | `027_inventory.sql` | applied | Applied in prod after the 2026-11-27 dump; its version is not copied here. |
-| `028_sealed_products.sql` | not applied yet | Next file. Needs Johnny's go-ahead after its PR is reviewed. |
+| `028_sealed_products.sql` | `028_sealed_products` (20261128103608) | Applied in prod on 2026-11-28. |
 | `029_inventory_locations.sql` | not applied yet | Needs Johnny's go-ahead. Its only prerequisite, 027, is already applied. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
@@ -93,7 +93,8 @@ recording them is the whole fix.
 
 ## Applying 028
 
-Not applied. Waits for Johnny's go-ahead after the PR is reviewed.
+Done: 028 is applied in prod (version 20261128103608, name 028_sealed_products).
+The steps stay as the record.
 
 1. Apply `schema/028_sealed_products.sql` with `apply_migration`, name
    **`028_sealed_products`**, query = the file's contents verbatim. It is
