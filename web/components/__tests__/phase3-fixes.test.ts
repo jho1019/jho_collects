@@ -17,7 +17,9 @@ describe("inventory (17.3 #1, #3)", () => {
     expect(inv).not.toMatch(/\{summary\.cards_on_hand\}/);
   });
   it("no cost tag does not depend on status", () => {
-    expect(inv).toMatch(/\{c\.acquisition_cost == null && \(\s*<span className="tg tg-amber">no cost<\/span>/);
+    // Now the card editor's "needs cost" chip; needsCost() ignores status
+    // (lib/__tests__/cardEdit.test.ts).
+    expect(inv).toMatch(/\{needsCost\(c\) && \(\s*<button\s+type="button"\s+className="tg tg-amber tg-btn"/);
   });
 });
 
