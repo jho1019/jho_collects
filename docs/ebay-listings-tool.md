@@ -201,9 +201,10 @@ Exit 0 ok, 1 request failed, 2 usage / missing env.
 ## 4. Data model and state machine
 
 `schema/030_ebay_listing_actions.sql`. Needs 024 and 027 only. It does not
-depend on `029_inventory_locations.sql` (the card editor's migration, merged
-on main via PR #48 and not applied yet, per `docs/schema-migrations.md`), so
-029 and 030 can be applied in either order.
+depend on `029_inventory_locations.sql` (the card editor's migration, PR #48),
+so 029 and 030 could be applied in either order. Both are applied in prod:
+029 as 20261128110343, 030 as 20261128152519 (2026-11-28; see
+`docs/schema-migrations.md`).
 
 **`ebay_listings` (additions).** `source` (`inventory` | `trading` |
 `both`), `quantity_available`, `listed_at`, `watch_count`, `last_seen_at`,
@@ -428,7 +429,7 @@ Estimates are focused engineer-hours.
 
 | phase | scope | estimate | blocks on |
 |---|---|---|---|
-| **P1** (this PR) | migration 030, read-only listing sync + routes, propose / list routes, CLI, tests, this doc | done | Johnny: go-ahead to apply 030 |
+| **P1** (PR #50) | migration 030, read-only listing sync + routes, propose / list routes, CLI, tests, this doc | done; 030 applied in prod 2026-11-28 (20261128152519) | — |
 | **P2** executor | executor route (CRON_SECRET / x-api-key), claim / finish; end via Trading `EndItems` (legacy) and withdraw (inventory); reprice via `bulk_update_price_quantity` (inventory); legacy reprice via `ReviseFixedPriceItem` noted, maybe later; executor dry run; widen `listing_events.action` CHECK and log there too; back-fill outcomes (`ebay_listings` → ended; `cards.status` listed → held for ended tracked cards) | 10–16 h | Johnny: go-ahead for **one** live `EndItems`, checked in Seller Hub, before any batch; whether runs may be cron-driven |
 | **P3** approval hardening | only if Johnny wants a stronger gate than `approval_ref` (signed link, one-time code) | 4–10 h | Johnny's answer to Q1 |
 | **P4** | relist / create (needs the new fulfillment policy and verified graded condition IDs), sold-order review queue for Bowser Jr., `sell.analytics.readonly` for views | 12–20 h | Johnny: shipping policy in Seller Hub; re-consent for analytics |
@@ -444,7 +445,7 @@ distinct.
 
 Flow:
 
-1. Apply 030; run the listing sync dry run, then `--apply`, so previews
+1. Apply 030 (done 2026-11-28, 20261128152519); run the listing sync dry run, then `--apply`, so previews
    carry title / price / source.
 2. A one-off local script (not committed with data) turns the REMOVE rows
    into **one** `POST /api/ebay/actions` call: `action: "end"`,
@@ -468,7 +469,7 @@ Flow:
 4. Sold orders: keep the report import as the only writer of sale rows and
    surface `pending_ledger` / `needs_review` to Bowser Jr. instead of
    writing transactions? Yes / no.
-5. Go-ahead to apply migration 030? Yes / no.
+5. ~~Go-ahead to apply migration 030?~~ Yes; applied 2026-11-28 (20261128152519).
 6. Phase 2's first live call: one `EndItems` for one $1 listing, you check
    Seller Hub, then the batch. OK?
 7. Re-consent for `sell.analytics.readonly` (views) now, or later?

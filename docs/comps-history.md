@@ -1,7 +1,8 @@
 # Comps history
 
 Dated market valuations of cards Johnny **owns**. Schema in
-`schema/031_comps_history.sql`. **Not applied to the live database yet.**
+`schema/031_comps_history.sql`. Applied in prod on 2026-11-28 as
+`031_comps_history` (20261128152523).
 
 Bowser Jr. (the strategist agent, writing through the Supabase connector)
 records a valuation here, and a weekly routine reads `comps_latest` to find
@@ -163,14 +164,14 @@ migration does not enforce it.
   matters because the connector bypasses RLS.
 - Index `comps_history_card_day (card_id, computed_on desc)`.
 
-## Applying (not now)
+## Applying
 
-Do not apply until Johnny says go. Use `apply_migration`, name
-**`031_comps_history`**, with the file contents verbatim. It needs 027
-(applied). 028/029 are applied but not required, and so is 026 (still
-unapplied). It does not depend on 030 (`030_ebay_listing_actions`, PR #50, merged on main, not applied yet).
-Safe to run twice. Verification queries are in
-`docs/schema-migrations.md`.
+Done: applied in prod on 2026-11-28 with `apply_migration`, name
+**`031_comps_history`** (20261128152523), with the file contents verbatim.
+It needs 027. 028/029 are applied but not required, and 026 (still
+unapplied) is not required either. It does not depend on 030
+(`030_ebay_listing_actions`, also applied, 20261128152519). Safe to run
+twice. Verification queries are in `docs/schema-migrations.md`.
 
 `web/lib/tables.ts` (the CSV import/export page) does not list
 `comps_history`. That page covers hand-maintained ledgers, and a CSV import
@@ -179,7 +180,7 @@ here would fire the card-copy trigger. `backup.py` dumps it anyway, and
 
 ## Open questions
 
-1. Apply 031 to prod after review?
+1. ~~Apply 031 to prod after review?~~ Done 2026-11-28 (20261128152523).
 2. Is last-write-wins across sources (and for backfills) acceptable, or should
    the trigger copy only a preferred source, or only a `computed_on` no older
    than the card's `est_valued_on`?
