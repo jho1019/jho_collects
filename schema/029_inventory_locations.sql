@@ -3,10 +3,11 @@
 -- Additive. Nothing here touches `transactions` or `cards`, so net_cash, every
 -- cash figure and every card row are unchanged. Safe to run twice: every step
 -- is guarded (IF NOT EXISTS, drop-and-recreate of a policy, ON CONFLICT DO
--- NOTHING on the seed). Apply after 027 — see docs/schema-migrations.md.
+-- NOTHING on the seed). Needs 027 (already applied in prod); independent of
+-- 028. See docs/schema-migrations.md.
 --
--- Numbering: 028 is reserved for sealed products (PR #47). This is 029 so the
--- two never collide, whichever lands first.
+-- Numbering: 028 is sealed products (PR #47, on main). This is 029; the two
+-- do not collide.
 --
 -- New table (owner-only RLS, TO authenticated):
 --   inventory_locations — one row per named spot (box / binder / case), the
