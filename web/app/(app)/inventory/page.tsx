@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { inventoryGroup, parseGroup, type InventoryGroup } from "@/lib/inventoryGroups";
+import { CARD_COLUMNS, locationOptions } from "@/lib/cardEdit";
 import CardInventory, {
   type Card,
   type TrackedInventory,
@@ -42,12 +43,18 @@ export default async function InventoryPage({
 
   let cardQuery = supabase
     .from("cards")
-    .select(
-      "id, title, player, year, set_name, parallel, grader, grade, status, category, intent, sku, acquisition_cost, est_value, acquired_on, exited_on, is_opening_stock",
-    );
+    .select(CARD_COLUMNS);
   if (groupView) cardQuery = cardQuery.in("status", ["held", "listed"]);
 
-  const [{ data: cards, error }, { data: trackedRows }] = await Promise.all([
+  // The editor's Location pick-list (schema/029). Before 029 is applied the
+  // table is absent; its error is ignored and the list falls back to the
+  // distinct locations of cards and bulk lots (lib/cardEdit.ts).
+  const [
+    { data: cards, error },
+    { data: trackedRows },
+    { data: spotRows },
+    { data: bulkRows },
+  ] = await Promise.all([
     cardQuery
       .order("acquired_on", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false }),
@@ -56,7 +63,14 @@ export default async function InventoryPage({
       .select(
         "cards_on_hand, opening_stock_cards, acquired_since_start, cards_without_cost, known_cost_basis, opening_cost_basis, acquired_cost_basis",
       ),
+    supabase.from("inventory_locations").select("name"),
+    supabase.from("bulk_lots").select("location"),
   ]);
+  const locations = locationOptions(
+    (spotRows ?? []).map((r) => r.name as string | null),
+    ((cards ?? []) as Card[]).map((c) => c.location),
+    (bulkRows ?? []).map((r) => r.location as string | null),
+  );
 
   const shown = ((cards ?? []) as Card[]).filter((c) => {
     if (missingCost) return c.status === "sold" && c.acquisition_cost == null;
@@ -116,6 +130,7 @@ export default async function InventoryPage({
         summary={((trackedRows ?? [])[0] ?? null) as TrackedInventory}
         missingCost={missingCost}
         groupView={groupView}
+        locations={locations}
       />
     </main>
   );

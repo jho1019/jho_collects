@@ -9,8 +9,8 @@
 -- Additive. Safe to run twice: every step is guarded (IF NOT EXISTS, a
 -- pg_constraint / pg_class lookup, CREATE OR REPLACE, or drop-and-recreate of
 -- a trigger / policy / view). Needs 024 (ebay_listings) and 027 (cards
--- category / PC guard). Does NOT depend on 029 (reserved by the card-editor
--- branch, unmerged) and does not need 026 or 028.
+-- category / PC guard). Does NOT depend on 029 (inventory_locations, merged on
+-- main, not applied yet) and does not need 026 or 028.
 --
 -- Who does what (docs/ebay-listings-tool.md, "Approval flow"):
 --   Bowser Jr. (strategist agent) PROPOSES rows (status 'proposed'), through

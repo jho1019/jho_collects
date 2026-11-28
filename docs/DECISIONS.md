@@ -842,6 +842,45 @@ profit (`sale_profit` in 026, `web/lib/dashboard/profit.ts`) does not yet
 subtract sealed cost, so a sealed sale reads as missing cost until it does.
 See `docs/sealed-products.md`.
 
+## Location spots are a small table; `cards.location` stays free text
+
+The card editor offers Location as a pick-list. `schema/029` adds
+`inventory_locations` (owner, name, unique per owner on `lower(name)`) rather
+than deriving the list from `select distinct location from cards`. The
+distinct-values list cannot hold a spot with no cards in it yet (Johnny adds
+"Binder A" before filing anything there), has no way to retire a spot short of
+editing every card, and lets typo and case variants multiply, since each one
+becomes an option. A table fixes all three; the case-insensitive unique index
+makes "binder a" the same spot as "Binder A".
+
+`cards.location` keeps its 027 shape — free text, no foreign key. The table is
+the list of names to pick from, not something card rows depend on, so a spot
+rename or delete (out of scope for now) can never rewrite or orphan a card.
+The migration seeds the table from every non-empty `cards.location` and
+`bulk_lots.location` (trimmed, inner whitespace collapsed, one per owner and
+lowercase name).
+
+Until 029 is applied the app tolerates the table being absent (PostgREST
+`PGRST205` / Postgres `42P01`): the editor's options are the distinct
+locations of cards and bulk lots, and "+ Add spot" returns the cleaned name
+unpersisted. It reaches the database as that card's location on Save and
+shows up from then on through the distinct fallback.
+
+## Card editor writes only changed fields, through the user's session
+
+`/inventory`'s editor sends a patch of changed keys only (`buildPatch` in
+`web/lib/cardEdit.ts`), and the `updateCard` server action whitelists and
+validates it with the same pure module before one `update … where id = $1`
+under the signed-in user's RLS session — no service-role key. Status, SKU,
+`user_id` and sale fields are not editable here: status moves through
+`sell_card` / the eBay flows so cash and the card stay consistent. A manual
+`est_value` edit stamps `est_value_source = 'manual'` and today's Pacific
+date in `est_valued_on`, so the CDP importer's "refresh only CDP's own
+estimate" rule leaves it alone; clearing the value clears all three. The
+category control writes only `business` / `pc`; choosing PC also writes
+`intent = null` (`cards_intent_null_for_pc`), and the PC guard still has the
+final say for listed / sold cards.
+
 ## eBay listing changes go through an approval queue; approval lives in Bowser Jr.'s chat
 
 `schema/030` adds `listing_actions`: every end / reprice (later relist /
@@ -895,6 +934,6 @@ index; NULLs are distinct, so the meaning is the same.
 
 ## The listings-tool migration is `030`, not `029`
 
-`029_inventory_locations.sql` is reserved by the unmerged card-editor
-branch. `030` does not depend on it (only on 024 and 027), so the two can be
-applied in either order.
+`029_inventory_locations.sql` is the card editor's migration, merged on main
+(PR #48; not applied yet, per `docs/schema-migrations.md`). `030` does not
+depend on it (only on 024 and 027), so the two can be applied in either order.

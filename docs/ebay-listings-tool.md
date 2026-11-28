@@ -200,7 +200,10 @@ Exit 0 ok, 1 request failed, 2 usage / missing env.
 
 ## 4. Data model and state machine
 
-`schema/030_ebay_listing_actions.sql`.
+`schema/030_ebay_listing_actions.sql`. Needs 024 and 027 only. It does not
+depend on `029_inventory_locations.sql` (the card editor's migration, merged
+on main via PR #48 and not applied yet, per `docs/schema-migrations.md`), so
+029 and 030 can be applied in either order.
 
 **`ebay_listings` (additions).** `source` (`inventory` | `trading` |
 `both`), `quantity_available`, `listed_at`, `watch_count`, `last_seen_at`,
