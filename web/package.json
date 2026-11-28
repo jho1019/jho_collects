@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:live": "EBAY_LIVE=1 vitest run live --silent=false",
     "test:watch": "vitest",
-    "inventory:import": "tsx scripts/cdp-inventory-import.ts"
+    "inventory:import": "tsx scripts/cdp-inventory-import.ts",
+    "ebay:listings-sync": "node scripts/ebay-listings-sync.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.6",
