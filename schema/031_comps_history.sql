@@ -7,8 +7,8 @@
 -- cards.est_value_source = 'cdp'; independent of 028, 029 and 030.
 -- See docs/schema-migrations.md and docs/comps-history.md.
 --
--- Numbering: 030 is schema/030_ebay_listing_actions.sql (PR #50, open, not
--- on main, not applied). This is 031 and uses none of 030's objects, so the
+-- Numbering: 030 is schema/030_ebay_listing_actions.sql (PR #50, merged on
+-- main, not applied yet). This is 031 and uses none of 030's objects, so the
 -- two can land in either order.
 --
 -- NOT the `comps` table. `comps` (017) holds sold-price observations for

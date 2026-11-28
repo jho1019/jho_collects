@@ -41,3 +41,10 @@ export function moneyCell(s: string | undefined): string | null {
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
+
+/** Render a stored or wire money value as "12.34"; null when absent or not a number. */
+export function money2(n: number | string | null | undefined): string | null {
+  if (n === null || n === undefined || n === "") return null;
+  const v = Number(n);
+  return Number.isFinite(v) ? v.toFixed(2) : null;
+}

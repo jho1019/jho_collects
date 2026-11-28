@@ -168,7 +168,7 @@ migration does not enforce it.
 Do not apply until Johnny says go. Use `apply_migration`, name
 **`031_comps_history`**, with the file contents verbatim. It needs 027
 (applied). 028/029 are applied but not required, and so is 026 (still
-unapplied). It does not depend on 030 (`030_ebay_listing_actions`, PR #50).
+unapplied). It does not depend on 030 (`030_ebay_listing_actions`, PR #50, merged on main, not applied yet).
 Safe to run twice. Verification queries are in
 `docs/schema-migrations.md`.
 
