@@ -28,6 +28,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `030_ebay_listing_actions.sql` | `030_ebay_listing_actions` (20261128152519) | Applied in prod on 2026-11-28. eBay listings tool phase 1 (PR #50). |
 | `031_comps_history.sql` | `031_comps_history` (20261128152523) | Applied in prod on 2026-11-28. Comps history (PR #51). |
 | `032_comps_source_cardladder.sql` | not applied | Allows `comps_history.source = 'cardladder'` and backfills ids 11–20. Needs 031. Do not apply without Johnny's go-ahead. |
+| `033_card_images.sql` | not applied | Card photos: `card_images`, `put_card_image`, `swap_card_image_sides`, `card_primary_images`; bucket DELETE policy and 15 MiB limit. Needs 031 (and 019/020). Does not need 026 or 032. Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -226,6 +227,45 @@ other row mentions Card Ladder and no `cardladder` row exists, so
    select id, est_value_source from cards
     where id between 104 and 113 order by id;         -- 10 rows, all cardladder (031 trigger)
    ```
+
+## Applying 033
+
+> **Not applied.** Do not apply without Johnny's go-ahead. Needs 031
+> (`cards_id_user_uniq`, applied 20261128152523) and the `card-images`
+> bucket and policies from 019/020 (live). Does **not** depend on 026 (still
+> unapplied) or 032 (on main, still unapplied); it uses none of their
+> objects, and it was verified on PGlite both with and without 032 applied.
+
+Prod was read (read-only) on 2026-12-01 before this was written: no
+`card_images` table, one private bucket `card-images` with 8 objects under
+`<user_id>/buying/` and `<user_id>/releases/`, no `file_size_limit`, and
+storage policies for SELECT / INSERT / UPDATE only (no DELETE).
+
+1. Apply `schema/033_card_images.sql` with `apply_migration`, name
+   **`033_card_images`**, query = the file's contents verbatim. Safe to run
+   twice (the second run changes nothing). It creates no rows.
+2. Verify:
+   ```sql
+   select relrowsecurity from pg_class where relname = 'card_images';      -- true
+   select policyname, roles, cmd from pg_policies
+    where tablename = 'card_images';               -- own_card_images, {authenticated}, ALL
+   select conname, condeferrable, condeferred from pg_constraint
+    where conname in ('card_images_card_side_source_uniq', 'card_images_storage_path_uniq',
+                      'card_images_card_owner_fk', 'card_images_paths_in_card_folder');
+     -- 4 rows; the side/source one is deferrable = true, deferred = false
+   select proname from pg_proc
+    where proname in ('put_card_image', 'swap_card_image_sides', 'card_images_guard');  -- 3 rows
+   select reloptions from pg_class where relname = 'card_primary_images';  -- {security_invoker=on}
+   select file_size_limit, allowed_mime_types from storage.buckets
+    where id = 'card-images';                      -- 15728640, null (GIF still allowed for buying/releases)
+   select policyname, cmd from pg_policies
+    where schemaname = 'storage' and tablename = 'objects'
+    order by policyname;                           -- adds own_card_images_delete, DELETE
+   select count(*) from card_images;               -- 0
+   select count(*) from storage.objects where bucket_id = 'card-images';  -- 8 (unchanged)
+   ```
+3. Nothing else is needed for the app: before 033 the inventory page shows
+   empty thumbs and the photo routes return errors; after it they work.
 
 ## New migrations from here
 

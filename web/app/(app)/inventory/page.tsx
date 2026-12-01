@@ -2,6 +2,8 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { inventoryGroup, parseGroup, type InventoryGroup } from "@/lib/inventoryGroups";
 import { CARD_COLUMNS, locationOptions } from "@/lib/cardEdit";
+import { primaryFronts } from "@/lib/card-images/precedence";
+import { signPaths } from "@/lib/card-images/signed";
 import CardInventory, {
   type Card,
   type TrackedInventory,
@@ -54,6 +56,7 @@ export default async function InventoryPage({
     { data: trackedRows },
     { data: spotRows },
     { data: bulkRows },
+    { data: imageRows },
   ] = await Promise.all([
     cardQuery
       .order("acquired_on", { ascending: false, nullsFirst: false })
@@ -65,6 +68,9 @@ export default async function InventoryPage({
       ),
     supabase.from("inventory_locations").select("name"),
     supabase.from("bulk_lots").select("location"),
+    // Card photos (schema/033). Before 033 is applied the table is absent;
+    // the error is ignored and every row shows the empty thumb.
+    supabase.from("card_images").select("card_id, side, source, thumb_path"),
   ]);
   const locations = locationOptions(
     (spotRows ?? []).map((r) => r.name as string | null),
@@ -81,6 +87,19 @@ export default async function InventoryPage({
     if (missingPrice && c.est_value != null) return false;
     return true;
   });
+  // List thumbs: per card the front by precedence (upload, else PSA for a
+  // slab), batch-signed 224 px thumbs, one hour — as /buying and /releases.
+  const fronts = primaryFronts(
+    (imageRows ?? []) as { card_id: number; side: "front" | "back"; source: "upload" | "psa"; thumb_path: string | null }[],
+    shown,
+  );
+  const signed = await signPaths(supabase, [...fronts.values()].map((r) => r.thumb_path));
+  const thumbs: Record<number, string> = {};
+  for (const [cardId, r] of fronts) {
+    const url = r.thumb_path ? signed.get(r.thumb_path) : undefined;
+    if (url) thumbs[cardId] = url;
+  }
+
   const viewWords = group
     ? `${GROUP_WORDS[group]}${missingPrice ? " with no price" : ""}`
     : "cards with no price";
@@ -142,6 +161,7 @@ export default async function InventoryPage({
         missingCost={missingCost}
         groupView={groupView}
         locations={locations}
+        thumbs={thumbs}
       />
     </main>
   );

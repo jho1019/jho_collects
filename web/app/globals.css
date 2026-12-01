@@ -415,6 +415,25 @@ table.tb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .tg-btn:hover { background: var(--color-chip-bg); }
 .tg-btn:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 2px; }
 
+/* Inventory list thumb (Daisy, card photos §1/§4): 40x56 (36x50 at
+   <=390px), 5:7 well, contain on #0a0f1c, 4px radius, 12px gap to the name.
+   Empty: quiet dashed border + 16px card outline, not amber. */
+.cthumb-row { display: flex; align-items: center; gap: 12px; }
+.cthumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 56px;
+  background: #0a0f1c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.cthumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cthumb-empty { border: 1px dashed rgba(255, 255, 255, 0.14); color: #5a6680; }
+@media (max-width: 390px) { .cthumb { width: 36px; height: 50px; } }
+
 /* Inputs: input fill, 1px line, 3px radius, 13px Plex Mono. */
 .field {
   background: var(--color-input);

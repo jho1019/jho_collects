@@ -59,12 +59,36 @@ function setLine(c: Card) {
   return [c.year, c.set_name, c.parallel].filter(Boolean).join(" ") || "—";
 }
 
+// List thumb (Daisy's card-photos spec §1, §4): front only, 5:7 well,
+// contain. `src` is the batch-signed 224 px thumb; absent = no photo yet.
+// Native lazy-loading keeps rows below the fold from fetching.
+function CardThumb({ card, src }: { card: Card; src?: string }) {
+  if (!src) {
+    return (
+      <span className="cthumb cthumb-empty" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <rect x="3.5" y="1.5" width="9" height="13" rx="1.5" stroke="currentColor" strokeWidth="1.25" />
+        </svg>
+      </span>
+    );
+  }
+  const alt = `${[card.player, card.year, card.set_name].filter(Boolean).join(" ") || card.title} front`;
+  return (
+    <span className="cthumb">
+      {/* Signed Storage URL, already a 224 px WebP: next/image would only re-proxy it. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} loading="lazy" decoding="async" />
+    </span>
+  );
+}
+
 export default function CardInventory({
   cards,
   summary,
   missingCost = false,
   groupView = false,
   locations = [],
+  thumbs = {},
 }: {
   cards: Card[];
   summary: TrackedInventory;
@@ -74,6 +98,8 @@ export default function CardInventory({
   groupView?: boolean;
   /** Location pick-list for the editor (lib/cardEdit.ts locationOptions). */
   locations?: readonly string[];
+  /** card id -> signed front thumb URL (schema/033). Missing = empty thumb. */
+  thumbs?: Readonly<Record<number, string>>;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
@@ -220,33 +246,38 @@ export default function CardInventory({
             {rows.map((c) => (
               <tr key={c.id}>
                 <td>
-                  {c.title}
-                  <span className="tg">{grade(c)}</span>
-                  {c.is_opening_stock && <span className="tg">opening</span>}
-                  {needsCost(c) && (
-                    <button
-                      type="button"
-                      className="tg tg-amber tg-btn"
-                      aria-label={`Add cost for ${c.title}`}
-                      onClick={() => openEditor(c, "acquisition_cost")}
-                    >
-                      needs cost
-                    </button>
-                  )}
-                  {needsPrice(c) && (
-                    <button
-                      type="button"
-                      className="tg tg-amber tg-btn"
-                      aria-label={`Add price for ${c.title}`}
-                      onClick={() => openEditor(c, "est_value")}
-                    >
-                      needs price
-                    </button>
-                  )}
-                  <span className="sm-only mt-0.5 block text-[11px] text-ink-muted">
-                    {setLine(c)} · {c.acquired_on ?? "—"}
-                    {c.exited_on && <> → {c.exited_on}</>}
-                  </span>
+                  <div className="cthumb-row">
+                    <CardThumb card={c} src={thumbs[c.id]} />
+                    <div className="min-w-0">
+                      {c.title}
+                      <span className="tg">{grade(c)}</span>
+                      {c.is_opening_stock && <span className="tg">opening</span>}
+                      {needsCost(c) && (
+                        <button
+                          type="button"
+                          className="tg tg-amber tg-btn"
+                          aria-label={`Add cost for ${c.title}`}
+                          onClick={() => openEditor(c, "acquisition_cost")}
+                        >
+                          needs cost
+                        </button>
+                      )}
+                      {needsPrice(c) && (
+                        <button
+                          type="button"
+                          className="tg tg-amber tg-btn"
+                          aria-label={`Add price for ${c.title}`}
+                          onClick={() => openEditor(c, "est_value")}
+                        >
+                          needs price
+                        </button>
+                      )}
+                      <span className="sm-only mt-0.5 block text-[11px] text-ink-muted">
+                        {setLine(c)} · {c.acquired_on ?? "—"}
+                        {c.exited_on && <> → {c.exited_on}</>}
+                      </span>
+                    </div>
+                  </div>
                 </td>
                 <td className="hm mute">{setLine(c)}</td>
                 <td>
