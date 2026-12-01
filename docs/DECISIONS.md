@@ -959,3 +959,21 @@ as `cards_pc_guard`. Writers no longer set `cards.est_*` directly. Last write
 wins across sources. A composite FK `(card_id, user_id)` (with a new
 always-true `cards_id_user_uniq`) stops a history row from landing under the
 wrong owner. See `docs/comps-history.md`.
+
+## Card photos are a table keyed by (card, side, source); upload overrides PSA
+
+`schema/033` adds `card_images`, not `image_path` columns on `cards`: a card
+has a front and a back, and each side can have both Johnny's own photo
+(`source = 'upload'`) and a PSA cert scan (`source = 'psa'`). Per side the
+app and the eBay listing helper use the upload if there is one, else the PSA
+scan, else nothing (Johnny, 2026-12-01). PSA scans count only while the card
+has a `cert_number`; raw cards are uploads only. A PSA pull never updates or
+deletes an upload row, and swap / remove only touch uploads.
+
+The `(card_id, side, source)` unique constraint is `DEFERRABLE INITIALLY
+IMMEDIATE` so a front/back swap can pass through the transient duplicate.
+The cost is that `ON CONFLICT` cannot target it; writes go through
+`put_card_image()` instead. Bytes go from the browser straight to Storage via a
+signed upload URL, never through a server action (Vercel's ~4.5 MB body
+limit). Thumbnails are made at upload because the Free plan has no image
+transformations. See `docs/card-images.md`.
