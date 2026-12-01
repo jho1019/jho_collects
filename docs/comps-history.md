@@ -26,7 +26,7 @@ observations for cards on the **buying list** (`buying_list_id`, `price`,
 | `window_days` | Days of sales the value covers (30, 90). `> 0`. |
 | `n_sales` | Sales behind the value. `>= 0` (0 = a guide price with no sales). |
 | `confidence` | `low`, `medium` or `high`. |
-| `source` | `pricecharting`, `ebay_sold`, `cdp`, `manual`, `other`. |
+| `source` | `pricecharting`, `ebay_sold`, `cdp`, `manual`, `other`, `cardladder` (Card Ladder; added by 032, see below). |
 | `source_urls` | Links backing the value. Optional. |
 | `notes` | Free text. Optional. |
 | `computed_on` | The Pacific day the value is for. Defaults to `current_date`, which is Pacific because the database timezone is America/Los_Angeles (023). |
@@ -172,6 +172,21 @@ It needs 027. 028/029 are applied but not required, and 026 (still
 unapplied) is not required either. It does not depend on 030
 (`030_ebay_listing_actions`, also applied, 20261128152519). Safe to run
 twice. Verification queries are in `docs/schema-migrations.md`.
+
+### 032: `cardladder` source (not applied)
+
+`schema/032_comps_source_cardladder.sql` re-creates
+`comps_history_source_check` with `cardladder` added, then moves the ten
+Card Ladder collection values read on 2026-12-01 (ids 11–20, cards
+104–113) from `source = 'other'` to `'cardladder'`. Those rows were written
+as `other` only because the check did not allow `cardladder` yet; their
+notes say so and are left as written. The sync trigger then copies
+`cardladder` onto those cards' `est_value_source`, which is intended.
+
+**Not applied.** Do not apply without Johnny's go-ahead. Name
+**`032_comps_source_cardladder`**, file verbatim. Steps and verification
+are in `docs/schema-migrations.md`. Once applied, write Card Ladder values
+with `source = 'cardladder'`, not `other`.
 
 `web/lib/tables.ts` (the CSV import/export page) does not list
 `comps_history`. That page covers hand-maintained ledgers, and a CSV import

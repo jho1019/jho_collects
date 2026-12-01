@@ -27,6 +27,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `029_inventory_locations.sql` | `029_inventory_locations` (20261128110343) | Applied in prod on 2026-11-28. |
 | `030_ebay_listing_actions.sql` | `030_ebay_listing_actions` (20261128152519) | Applied in prod on 2026-11-28. eBay listings tool phase 1 (PR #50). |
 | `031_comps_history.sql` | `031_comps_history` (20261128152523) | Applied in prod on 2026-11-28. Comps history (PR #51). |
+| `032_comps_source_cardladder.sql` | not applied | Allows `comps_history.source = 'cardladder'` and backfills ids 11–20. Needs 031. Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -195,6 +196,36 @@ cards / bulk_lots / transactions were still 95 / 4 / 51.
    ```
 
 See `docs/comps-history.md` for Bowser's upsert and the 15% query.
+
+## Applying 032
+
+> **Not applied.** Do not apply without Johnny's go-ahead. Needs 031
+> (applied, 20261128152523). Does not need 026 (still unapplied) and uses
+> none of its objects; 026 keeps its number and 032 is simply the next file.
+
+Prod was read (read-only) on 2026-12-01 before this was written:
+`comps_history` had 17 rows, ids 4–20; ids 4–10 `pricecharting`, ids 11–20
+`other` with Card Ladder notes (cards 104–113, `computed_on` 2026-12-01). No
+other row mentions Card Ladder and no `cardladder` row exists, so
+`unique (card_id, source, computed_on)` cannot collide.
+
+1. Apply `schema/032_comps_source_cardladder.sql` with `apply_migration`,
+   name **`032_comps_source_cardladder`**, query = the file's contents
+   verbatim. One apply is one transaction; the check is widened before the
+   backfill. Safe to run twice (the second run updates 0 rows).
+2. Verify:
+   ```sql
+   select pg_get_constraintdef(oid) from pg_constraint
+    where conname = 'comps_history_source_check';     -- list includes 'cardladder'
+   select id, card_id, source from comps_history
+    where id between 11 and 20 order by id;           -- 10 rows, all cardladder
+   select id, source from comps_history
+    where id between 4 and 10 order by id;            -- 7 rows, all pricecharting (unchanged)
+   select source, count(*) from comps_history group by 1;
+     -- cardladder 10, pricecharting 7 (if nothing else was written since)
+   select id, est_value_source from cards
+    where id between 104 and 113 order by id;         -- 10 rows, all cardladder (031 trigger)
+   ```
 
 ## New migrations from here
 
