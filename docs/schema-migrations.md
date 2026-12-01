@@ -138,9 +138,18 @@ table").
 
 ## Applying 030
 
-Not applied. Waits for Johnny's go-ahead after the PR is reviewed. Needs
-024 and 027 (both live); does not need 026, 028 or 029. 029 is already
-applied in prod (20261128110343); 030 has no ordering constraint against it.
+Done: 030 is applied in prod (version 20261128152519, name 030_ebay_listing_actions).
+The steps stay as the record. It needs 024 and 027 (both live) and does not
+need 026, 028 or 029. No eBay calls were made; the executor (phase 2) is
+not built yet. Verified in prod: tables `listing_actions` and
+`listing_action_events`, view `listing_action_batches`, triggers
+`listing_actions_pc_guard` / `_state_guard` / `_log_event` / `_no_delete` and
+`listing_action_events_no_change` / `_no_truncate`, functions
+`listing_action_claim` / `listing_action_finish`; RLS on both tables and no
+anon grants on them or the view; `ebay_listings` has the new columns and
+`sku` is nullable. Rolled-back probes: a bad status transition and a pc
+reprice were rejected (23514, the latter naming the personal collection), a
+pc end was allowed; probes left 0 rows.
 
 1. Apply `schema/030_ebay_listing_actions.sql` with `apply_migration`, name
    **`030_ebay_listing_actions`**, query = the file's contents verbatim. It
@@ -159,9 +168,14 @@ applied in prod (20261128110343); 030 has no ordering constraint against it.
 
 ## Applying 031
 
-> **Not applied.** Do not apply without Johnny's go-ahead. Needs 027
-> (applied). Does not need 026, 028, 029 or 030, and uses none of 030's
-> objects, so it can be applied before or after 030.
+Done: 031 is applied in prod (version 20261128152523, name 031_comps_history).
+The steps stay as the record. It needs 027 and does not need 026, 028, 029
+or 030 (it uses none of 030's objects). Verified in prod: table
+`comps_history`, view `comps_latest`, triggers `comps_history_sync_card` and
+`comps_history_set_updated_at`; RLS on, no anon grants on the table or view.
+Rolled-back probes: a `manual` card value was not overwritten, a 100 → 115
+snapshot showed `pct_change` 15.00; probes left 0 rows, and
+cards / bulk_lots / transactions were still 95 / 4 / 51.
 
 1. Apply `schema/031_comps_history.sql` with `apply_migration`, name
    **`031_comps_history`**, query = the file's contents verbatim. Safe to

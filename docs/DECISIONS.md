@@ -936,7 +936,8 @@ index; NULLs are distinct, so the meaning is the same.
 
 `029_inventory_locations.sql` is the card editor's migration, merged on main
 (PR #48; applied in prod as `20261128110343`, per `docs/schema-migrations.md`). `030` does not
-depend on it (only on 024 and 027), so the two can be applied in either order.
+depend on it (only on 024 and 027), so the two could be applied in either order.
+`030` is applied in prod as `20261128152519` and `031` as `20261128152523`.
 
 ## Comps history is a new table; a trigger copies onto `cards.est_*` unless the source is manual
 
