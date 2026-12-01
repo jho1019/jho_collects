@@ -87,12 +87,23 @@ export default async function InventoryPage({
 
   return (
     <main className="pg">
-      <header>
-        <h1 className="pg-h1">Inventory</h1>
-        <p className="pg-lead">
-          Individually tracked cards. Bulk-lot commons stay a single cash row
-          and never show up here — that&rsquo;s the point.
-        </p>
+      <header className="pg-head">
+        <div>
+          <h1 className="pg-h1">Inventory</h1>
+          <p className="pg-lead">
+            Individually tracked cards. Bulk-lot commons stay a single cash row
+            and never show up here — that&rsquo;s the point.
+          </p>
+        </div>
+        <a
+          href="https://app.cardladder.com/collection"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn guide"
+        >
+          Card Ladder
+          <span aria-hidden>↗</span>
+        </a>
       </header>
 
       {error && (
