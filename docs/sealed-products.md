@@ -191,8 +191,8 @@ moved) and reads as missing cost in profit. The confirm says so.
 
 One photo per **product**, shared by every unit and every lot of it
 (`schema/034_sealed_images.sql`, not applied in prod; see DECISIONS.md
-"Sealed photos are keyed by product"). Phase 1 is data, storage and server
-only; the Sealed tab does not render them yet.
+"Sealed photos are keyed by product"). Phase 1 is data, storage and server;
+phase 2 is the UI ("Photos UI" below).
 
 - **Key.** `sealed_products.product_key` is generated:
   `sealed_product_key(product_name)` = btrim, collapse whitespace runs to one
@@ -232,6 +232,13 @@ only; the Sealed tab does not render them yet.
 - **Reads.** `loadDisplayImages(client, units)` → per Sealed-tab group
   (`lot_id`, else `unit-{id}`), one `sealed_images` read and one
   `createSignedUrls` call, 1 h URLs.
+- **Drawer read.** `loadSealedPhotos(client, units)` is loadDisplayImages
+  plus what the drawer needs: per group the shown image, the product's
+  upload AND stock URLs (whichever shows) and the lot's hide flag, as a plain
+  object for the client. Same one `sealed_images` read and ONE
+  `createSignedUrls` call; it also signs a stock image hidden behind an
+  upload or a hide. `/inventory?view=sealed` calls it once after the units
+  query; a failure only drops the photos.
 - **Stock seed (local only).** `npx tsx scripts/sealed-images-seed.ts
   [manifest]` (default `/workspace/sealed-photos/manifest.json`). Refuses any
   non-localhost Supabase URL and reads only `web/.env.local`, never the shell
@@ -239,11 +246,58 @@ only; the Sealed tab does not render them yet.
   `npx tsx scripts/sealed-images-verify.ts`; SQL-level checks (rolled back) in
   `node scripts/sealed-images-sql-check.mjs`.
 
+### Photos UI
+
+Daisy's sealed photos spec (Dec 5 2026); drop zone / progress / error
+visuals from the card photo spec §3. `components/SealedPhoto.tsx` renders,
+`lib/sealed-images/photoState.ts` (pure, tested) decides, `sp-` classes in
+`app/(app)/inventory/sealed.css`.
+
+- **Sealed tab.** A square thumb (contain, 4px padding, 6px radius, 1px
+  line, well `#0a0f1c` / board-2 light) on lot headers and standalone rows
+  only, never unit rows: 44×44 between the pencil and the name at ≥700px
+  (group header 56px tall), 40×40 top-aligned with the name block below.
+  `<img loading="lazy" decoding="async">` on the 96px thumb, alt = product
+  name. Fine-pointer hover for 300 ms shows a 200px preview of the **main**
+  image captioned "Stock image" / "Your photo", portalled to `<body>`
+  (never clipped), closed by leave / scroll / Escape, `aria-hidden`.
+  Click opens a single-image lightbox (#04060a at 95%, ×/Esc/backdrop,
+  focus held on × and restored). No photo (none, hidden, nothing sourced):
+  the same square, dashed, box icon, not interactive. The dashboard gets
+  no photo.
+- **Drawer block** at the top of PRODUCT in ADD, LOT EDIT and the
+  standalone (combined) form: tile 120 / 96px, source line YOUR PHOTO /
+  STOCK IMAGE / NO PHOTO, "Upload your own" or "Replace", "Remove" (owner
+  photo only, inline confirm naming what shows next), "Wrong box? Hide
+  stock image" / "Show stock image". The tile is a button: click/tap opens
+  `<input type=file accept="image/*">` (no `capture`), drop on it uploads.
+  Files are checked first (`checkPhotoFile`: JPG/PNG/WEBP/HEIC, ≤ 15 MB;
+  HEIC by extension when the browser gives no type); a bad one shows "Use
+  JPG, PNG, HEIC or WEBP under 15 MB" and nothing is sent.
+- **Upload.** `lib/sealed-images/upload.ts`: sign → XHR `PUT` of the raw
+  file to the signed URL (real progress; content-type set explicitly so
+  HEIC passes the bucket's MIME list) → finalize. If the PUT landed but
+  finalize failed, Retry re-runs finalize only. A file the server refuses
+  (type / size / too small) shows its message without Retry.
+- **LOT EDIT / combined.** Every photo action saves at once, on its own,
+  toast "Photo saved", list refreshed, drawer stays open. Hide / show goes
+  through `setSealedHideStockAction` → `setHideStock` (the lot update path
+  for a lot, by unit id for a lot-less unit). None of it is form state, so
+  the discard prompt never counts it. A lot-less standalone unit (product
+  fields read-only) can still change its photo.
+- **ADD.** The chosen file is held locally (preview, YOUR PHOTO) and counts
+  as unsaved for the discard prompt. Typing a name whose key matches a
+  loaded product shows that product's image read-only (no Remove / hide).
+  On Save the units are created first, then the file uploads to the new
+  name's key. If it fails the units stay: toast "Units added. Photo didn't
+  upload." and the same drawer turns into LOT EDIT for the new lot, scrolled
+  to the photo block with the error and Retry focused.
+- **UNIT EDIT.** A display-only 40×40 left of the lot summary; changes go
+  through "Edit lot ›".
+
 ## UI still needed
 
 - Sell N from a lot as one sale (`sellSealedLotAction` exists; no button).
-- Sealed photos: show the thumb per group, upload / remove, hide-stock
-  toggle in the lot editor (phase 2; the server side exists).
 - ~~Add / edit form~~: built (above). ~~Sealed tab~~ and ~~dashboard totals~~:
   built (TE-19).
 

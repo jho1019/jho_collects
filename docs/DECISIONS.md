@@ -1023,3 +1023,22 @@ pipeline, HEIC via heic-decode, route plumbing) **duplicate PR #55's
 Unify them after #55 merges. The migration is 034 because 033 is reserved
 for #55; 034 needs only 028.
 
+### Sealed photos UI (phase 2)
+
+- **The hover preview uses the main image**, not the 96px thumb scaled up:
+  200px needs ≥ 400px at 2x and the main image (≤ 600px, tens of KB) is
+  already signed for the lightbox, so there is no extra request.
+- **ADD uploads after the units exist.** finalize refuses a key with no
+  unit (`ownsProduct`), and uploading first would orphan the photo if the
+  add then failed validation. So the file is held in the browser and sent
+  after `createSealed` succeeds. A failed photo never rolls back the units
+  (they are real purchases); the drawer turns into LOT EDIT on the photo
+  block with Retry instead.
+- **Photo actions are not form state.** They save immediately and do not
+  make the drawer dirty, so Cancel never offers to "discard" a photo that
+  is already saved. The ADD held file is the exception (it is unsaved).
+- **The drawer read signs the hidden stock too** (`loadSealedPhotos`). The
+  Remove confirm must say whether stock will show, and "Show stock image"
+  must show it without a round trip. Still one read and one signing call;
+  `loadDisplayImages` is unchanged.
+

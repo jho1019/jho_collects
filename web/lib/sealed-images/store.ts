@@ -24,6 +24,7 @@ import {
 import { sealedProductKey } from "./key";
 import { cleanupOrphanUploads, removeSealedImage, type Outcome } from "./objects";
 import { groupHidden, resolveSealedImage, sealedGroupKey } from "./precedence";
+import { shownImage, type ImageUrls, type SealedPhotoMap } from "./photoState";
 import type { HeicDecoder, ProcessedSealedImage } from "./process";
 import { incomingPath, isIncomingPath, storedPaths, type StoredPaths } from "./validate";
 
@@ -231,16 +232,10 @@ async function signPaths(client: SupabaseClient, paths: (string | null | undefin
 
 export type DisplayUnit = { id: number; lot_id: string | null; product_key: string; hide_stock_image: boolean };
 
-/**
- * The image per Sealed-tab group (key = lot_id, else unit-{id}). One
- * sealed_images read and ONE createSignedUrls call for the whole page.
- * A group whose units span several product keys (a hand-edited mixed lot)
- * uses its lowest-id unit's key, matching the sale description rule.
- */
-export async function loadDisplayImages(
-  client: SupabaseClient,
-  units: readonly DisplayUnit[],
-): Promise<Map<string, DisplayImage | null>> {
+type GroupRead = { productKey: string; hidden: boolean; rows: SealedImageRow[] };
+
+/** Group the units (key = lot_id, else unit-{id}) and read their images in ONE query. */
+async function readGroups(client: SupabaseClient, units: readonly DisplayUnit[]): Promise<Map<string, GroupRead>> {
   const groups = new Map<string, DisplayUnit[]>();
   for (const u of units) {
     const k = sealedGroupKey(u);
@@ -248,7 +243,7 @@ export async function loadDisplayImages(
     if (g) g.push(u);
     else groups.set(k, [u]);
   }
-  const out = new Map<string, DisplayImage | null>();
+  const out = new Map<string, GroupRead>();
   if (groups.size === 0) return out;
 
   const keyOf = (g: DisplayUnit[]) => [...g].sort((a, b) => a.id - b.id)[0].product_key;
@@ -263,16 +258,58 @@ export async function loadDisplayImages(
       else byKey.set(r.product_key, [r]);
     }
   }
-
-  const resolved = new Map<string, ReturnType<typeof resolveSealedImage>>();
   for (const [gk, g] of groups) {
-    resolved.set(gk, resolveSealedImage(byKey.get(keyOf(g)) ?? [], { hideStock: groupHidden(g) }));
+    const productKey = keyOf(g);
+    out.set(gk, { productKey, hidden: groupHidden(g), rows: byKey.get(productKey) ?? [] });
   }
+  return out;
+}
+
+/**
+ * The image per Sealed-tab group (key = lot_id, else unit-{id}). One
+ * sealed_images read and ONE createSignedUrls call for the whole page.
+ * A group whose units span several product keys (a hand-edited mixed lot)
+ * uses its lowest-id unit's key, matching the sale description rule.
+ */
+export async function loadDisplayImages(
+  client: SupabaseClient,
+  units: readonly DisplayUnit[],
+): Promise<Map<string, DisplayImage | null>> {
+  const groups = await readGroups(client, units);
+  const out = new Map<string, DisplayImage | null>();
+  if (groups.size === 0) return out;
+  const resolved = new Map<string, ReturnType<typeof resolveSealedImage>>();
+  for (const [gk, g] of groups) resolved.set(gk, resolveSealedImage(g.rows, { hideStock: g.hidden }));
   const urls = await signPaths(client, [...resolved.values()].flatMap((r) => (r ? [r.thumb_path, r.storage_path] : [])));
   for (const [gk, r] of resolved) {
     const thumbUrl = r && urls.get(r.thumb_path);
     const mainUrl = r && urls.get(r.storage_path);
     out.set(gk, r && thumbUrl && mainUrl ? { source: r.source, thumbUrl, mainUrl } : null);
+  }
+  return out;
+}
+
+/**
+ * loadDisplayImages plus what the drawer needs (photoState.ts): the upload
+ * AND the stock image of each group's product, whichever shows, and the
+ * lot's hide flag. Same single read, same ONE createSignedUrls call (it
+ * signs the stock image behind an upload or a hide too). Plain object, so it
+ * can be passed to a client component.
+ */
+export async function loadSealedPhotos(client: SupabaseClient, units: readonly DisplayUnit[]): Promise<SealedPhotoMap> {
+  const groups = await readGroups(client, units);
+  const out: SealedPhotoMap = {};
+  if (groups.size === 0) return out;
+  const urls = await signPaths(client, [...groups.values()].flatMap((g) => g.rows.flatMap((r) => [r.thumb_path, r.storage_path])));
+  const urlsOf = (r: SealedImageRow | undefined): ImageUrls | null => {
+    const thumbUrl = r && urls.get(r.thumb_path);
+    const mainUrl = r && urls.get(r.storage_path);
+    return thumbUrl && mainUrl ? { thumbUrl, mainUrl } : null;
+  };
+  for (const [gk, g] of groups) {
+    const upload = urlsOf(g.rows.find((r) => r.source === "upload"));
+    const stock = urlsOf(g.rows.find((r) => r.source === "stock"));
+    out[gk] = { shown: shownImage({ upload, stock, hidden: g.hidden }), upload, stock, hidden: g.hidden, productKey: g.productKey };
   }
   return out;
 }

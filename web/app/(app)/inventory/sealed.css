@@ -52,7 +52,7 @@
 table.sl-tb td { height: 48px; }
 .sl-tb .sl-m, .sl-m { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sl-tb tr.sl-gh td {
-  height: 44px; padding: 0 10px 0 0; background: var(--color-board);
+  height: 56px; padding: 0 10px 0 0; background: var(--color-board);
   border-top: 1px solid rgb(255 255 255 / 0.08); border-bottom: 1px solid var(--color-grid);
 }
 .sl-ghi { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -445,4 +445,117 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
   .it-row { flex-direction: column; align-items: stretch; margin-top: -4px; }
   .it-row > .it { margin-top: 0; }
   .se-addbtn { width: 100%; }
+}
+
+/* ===================================================================== */
+/* Sealed product photos (Daisy's sealed photos spec, Dec 5 2026; drop     */
+/* zone / uploading / error from the card photo spec §3). `sp-` only.      */
+/* components/SealedPhoto.tsx. Unit rows and the dashboard get no photo.   */
+/* ===================================================================== */
+:root { --sp-well: #0a0f1c; --sp-dash: rgb(255 255 255 / 0.14); --sp-icon: #5a6680; }
+:root[data-theme="light"] { --sp-well: var(--color-board-2); --sp-dash: rgb(0 0 0 / 0.15); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) { --sp-well: var(--color-board-2); --sp-dash: rgb(0 0 0 / 0.15); }
+}
+
+/* square well: contain, 4px padding, 6px radius, 1px line */
+.sp-sq {
+  flex: none; box-sizing: border-box; display: inline-grid; place-items: center; padding: 4px;
+  border: 1px solid var(--color-line); border-radius: 6px; background: var(--sp-well); overflow: hidden;
+}
+.sp-sq img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.sp-lg { width: 44px; height: 44px; }
+.sp-sm { width: 40px; height: 40px; }
+.sp-sq.sp-empty { border: 1px dashed var(--sp-dash); color: var(--sp-icon); }
+button.sp-thumb { cursor: zoom-in; }
+@media (hover: hover) { button.sp-thumb:hover { border-color: var(--color-ink-muted); } }
+
+/* placement: 1280 group header (chevron · pencil · thumb ·12px· name) and
+   standalone row; 390 top-aligned with the 2-line name block */
+.sl-ghi > .sp-sq { margin-right: 8px; }
+.sl-thn { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sl-mghw { display: flex; align-items: flex-start; background: var(--color-board); border-top: 1px solid rgb(255 255 255 / 0.08); }
+.sl-mghw > .sp-sq { margin: 8px 0 0 12px; }
+.sl-mghw > .sl-mgh { flex: 1; min-width: 0; padding-left: 12px; border-top: 0; background: none; }
+.sl-mun { display: flex; align-items: flex-start; gap: 12px; }
+
+/* hover preview: main image, portalled to <body> so no overflow clips it */
+.sp-pop {
+  position: fixed; z-index: 70; width: 200px; padding: 0 0 6px; pointer-events: none; overflow: hidden;
+}
+.sp-pop img { display: block; width: 200px; height: 200px; object-fit: contain; padding: 6px; background: var(--sp-well); }
+.sp-pop span {
+  display: block; padding: 6px 8px 0; font: 500 10px var(--font-mono); letter-spacing: 0.08em; color: var(--color-ink-muted);
+}
+
+/* lightbox: #04060a at 95% (CardImageLightbox's overlay, single image) */
+.sp-lb {
+  position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgb(4 6 10 / 0.95); cursor: zoom-out;
+}
+.sp-lb-img { max-width: 90vw; max-height: 85vh; object-fit: contain; border-radius: 8px; cursor: default; }
+.btn.sp-lb-x { position: absolute; top: 16px; right: 16px; min-width: 44px; min-height: 44px; font-size: 16px; }
+
+/* ------------------------------------------------- drawer photo block */
+.sp-block { display: flex; align-items: flex-start; gap: 16px; }
+.sp-tile {
+  position: relative; flex: none; width: 120px; height: 120px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: inherit; cursor: pointer;
+}
+.sp-tile:disabled { cursor: default; }
+.sp-well {
+  position: absolute; inset: 0; box-sizing: border-box; display: grid; place-items: center; padding: 6px; overflow: hidden;
+  border: 1px solid var(--color-line); border-radius: 8px; background: var(--sp-well);
+}
+.sp-well img { display: block; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.15s; }
+.sp-well.sp-empty { border: 1px dashed var(--sp-dash); color: var(--sp-icon); }
+@media (hover: hover) { .sp-tile:enabled:hover .sp-well { border-color: var(--color-ink-muted); } }
+.sp-tile.sp-drag .sp-well { border: 1.5px solid var(--color-blue); background: rgb(76 141 255 / 0.08); }
+.sp-tile.sp-drag .sp-well > * { opacity: 0.25; }
+.sp-dropl {
+  position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px;
+  font: 600 11px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-blue);
+}
+.sp-tile.sp-up .sp-well img { opacity: 0.5; }
+.sp-pct {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font: 600 12px var(--font-mono); color: var(--color-ink); font-variant-numeric: tabular-nums;
+}
+.sp-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: rgb(76 141 255 / 0.2); }
+.sp-bar > i { display: block; height: 100%; background: var(--color-blue); transition: width 0.15s linear; }
+.sp-tile.sp-fail .sp-well { border: 1.5px solid var(--color-neg); }
+.sp-tile.sp-fail .sp-well img { opacity: 0.5; }
+.sp-ok {
+  position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--color-pos); color: var(--color-board);
+}
+.sp-side { display: grid; justify-items: start; align-content: start; gap: 8px; min-width: 0; }
+.sp-src { font: 600 11px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-ink-muted); }
+.btn.sp-btn, .btn.sp-retry { position: relative; }
+.btn.sp-btn { height: 36px; }
+.btn.sp-retry { height: 32px; }
+.btn.sp-btn::before { content: ""; position: absolute; inset: -4px 0; }  /* 44px hit */
+.btn.sp-retry::before { content: ""; position: absolute; inset: -6px 0; } /* 44px hit */
+.sp-rm {
+  min-height: 32px; padding: 0 2px; background: none; border: 0; cursor: pointer;
+  font: 600 12px var(--font-mono); color: var(--color-neg);
+}
+.sp-rm:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
+.se-link.sp-hide { color: var(--color-ink-muted); }
+.se-link.sp-hide:hover:enabled { color: var(--color-ink); }
+.sp-err { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: 600 12px var(--font-mono); color: var(--color-neg); }
+.sp-rmc { display: grid; gap: 4px; }
+.sp-rmc p { font-size: 12.5px; line-height: 1.4; color: var(--color-ink); }
+.sp-rmc > div { display: flex; align-items: center; gap: 14px; }
+.sp-side button:disabled { opacity: 0.5; cursor: default; }
+
+/* UNIT EDIT: display-only 40×40 left of the lot summary card */
+.se-lotrow { display: flex; align-items: flex-start; gap: 12px; margin-top: 16px; }
+.se-lotrow > .se-lot { flex: 1; min-width: 0; margin-top: 0; }
+
+@media (max-width: 699.98px) {
+  .sp-tile { width: 96px; height: 96px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-well img, .sp-bar > i { transition: none; }
 }

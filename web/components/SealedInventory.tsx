@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState, useTransition } from "react";
 import SealedEditor, { type SealedEditDone, type SealedEditTarget } from "@/components/SealedEditor";
+import { SealedThumb } from "@/components/SealedPhoto";
+import type { SealedPhotoMap } from "@/lib/sealed-images/photoState";
 import { productSuggestions } from "@/lib/sealedForm";
 import { money } from "@/lib/dashboard/format";
 import {
@@ -65,8 +67,11 @@ export default function SealedInventory({
   missingEst = false,
   tabs,
   locations = [],
+  photos = {},
 }: {
   units: SealedViewUnit[];
+  /** Photo per group (lot_id, else unit-{id}); page.tsx, loadSealedPhotos. */
+  photos?: SealedPhotoMap;
   /** ?est=missing: held units with no est_value only (the dashboard chip). */
   missingEst?: boolean;
   /** The CARDS | SEALED control; "+ ADD SEALED" sits on its row. */
@@ -87,6 +92,15 @@ export default function SealedInventory({
       setEditing(null);
       setToast((t) => ({ text: r.message, n: (t?.n ?? 0) + 1 }));
       setFlash((f) => ({ ids: new Set(r.ids), n: f.n + 1 }));
+      startRefresh(() => router.refresh());
+    },
+    [router],
+  );
+  // Photo saves (and a failed ADD photo) toast and refresh but keep the drawer open.
+  const onNotice = useCallback(
+    (r: SealedEditDone) => {
+      setToast((t) => ({ text: r.message, n: (t?.n ?? 0) + 1 }));
+      if (r.ids.length) setFlash((f) => ({ ids: new Set(r.ids), n: f.n + 1 }));
       startRefresh(() => router.refresh());
     },
     [router],
@@ -139,8 +153,10 @@ export default function SealedInventory({
           target={editing}
           locations={locations}
           suggestions={suggestions}
+          photos={photos}
           onClose={closeEditor}
           onDone={onDone}
+          onNotice={onNotice}
         />
       )}
       <div className="se-toast" role="status" aria-live="polite">
@@ -292,10 +308,10 @@ export default function SealedInventory({
               </thead>
               {groups.map((g) =>
                 g.kind === "lot" ? (
-                  <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} all={units} onEdit={open} pulse={pulse} />
+                  <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} all={units} onEdit={open} pulse={pulse} photos={photos} />
                 ) : (
                   <tbody key={g.key}>
-                    <UnitTr u={g.rows[0]} single={g} all={units} onEdit={open} pulse={pulse} />
+                    <UnitTr u={g.rows[0]} single={g} all={units} onEdit={open} pulse={pulse} photos={photos} />
                   </tbody>
                 ),
               )}
@@ -316,6 +332,7 @@ export default function SealedInventory({
                   all={units}
                   onEdit={open}
                   pulse={pulse}
+                  photos={photos}
                 />
               ) : (
                 <UnitCard
@@ -327,6 +344,7 @@ export default function SealedInventory({
                   all={units}
                   onEdit={open}
                   pulse={pulse}
+                  photos={photos}
                 />
               ),
             )}
@@ -340,9 +358,9 @@ export default function SealedInventory({
 }
 
 // ------------------------------------------------------------ desktop
-type EditProps = { all: SealedViewUnit[]; onEdit: Open; pulse: (id: number) => string };
+type EditProps = { all: SealedViewUnit[]; onEdit: Open; pulse: (id: number) => string; photos?: SealedPhotoMap };
 
-function LotBody({ g, open, onToggle, all, onEdit, pulse }: { g: SealedGroup; open: boolean; onToggle: () => void } & EditProps) {
+function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedGroup; open: boolean; onToggle: () => void } & EditProps) {
   const id = useId();
   return (
     <>
@@ -356,6 +374,7 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse }: { g: SealedGroup; op
                 testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
                 onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
               />
+              <SealedThumb image={photos?.[g.key]?.shown} name={g.product_name} size="lg" />
               <div className="min-w-0">
                 <div className="sl-name">
                   {g.product_name} <span className="sl-x">× {g.count}</span>
@@ -406,18 +425,22 @@ function UnitTr({
   all,
   onEdit,
   pulse,
+  photos,
 }: { u: SealedRow; count?: number; single?: SealedGroup; group?: SealedGroup } & EditProps) {
   const g = (single ?? group)!;
   return (
     <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`}>
       <td>
         {single ? (
-          <div className="min-w-0">
-            <div className="sl-name">
-              {single.product_name}
-              <Notes u={u} />
+          <div className="sl-thn">
+            <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="lg" />
+            <div className="min-w-0">
+              <div className="sl-name">
+                {single.product_name}
+                <Notes u={u} />
+              </div>
+              <Subline g={single} pc={u.category === "pc"} />
             </div>
-            <Subline g={single} pc={u.category === "pc"} />
           </div>
         ) : (
           <span className="sl-idx">
@@ -457,6 +480,7 @@ function LotCard({
   all,
   onEdit,
   pulse,
+  photos,
 }: {
   g: SealedGroup;
   open: boolean;
@@ -469,6 +493,7 @@ function LotCard({
   return (
     <div className={`sl-mlot${g.dim ? " sl-dim" : ""}`}>
       <div className="sl-mghw">
+      <SealedThumb image={photos?.[g.key]?.shown} name={g.product_name} size="sm" />
       <button type="button" className="sl-mgh" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <span className="sl-mgh1">
           <span className="sl-name">
@@ -523,6 +548,7 @@ function UnitCard({
   all,
   onEdit,
   pulse,
+  photos,
 }: {
   u: SealedRow;
   count?: number;
@@ -538,8 +564,11 @@ function UnitCard({
       {unitPencil(u, g, all, onEdit, !!single)}
       {single && (
         <div className="sl-mun">
-          <div className="sl-name">{single.product_name}</div>
-          <Subline g={single} pc={u.category === "pc"} />
+          <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="sm" />
+          <div className="min-w-0">
+            <div className="sl-name">{single.product_name}</div>
+            <Subline g={single} pc={u.category === "pc"} />
+          </div>
         </div>
       )}
       <div className="sl-mu1">

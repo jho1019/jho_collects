@@ -67,7 +67,7 @@ describe("sealed editor wiring", () => {
   });
 
   it("page passes the tab row and location list in", () => {
-    expect(page).toContain("<SealedInventory units={units} missingEst={missingEst} tabs={tabs} locations={locations} />");
+    expect(page).toContain("<SealedInventory units={units} missingEst={missingEst} tabs={tabs} locations={locations} photos={photos} />");
     expect(page).toContain('supabase.from("inventory_locations").select("name")');
   });
 });

@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useTransition } from "react";
 import LocationPicker from "@/components/LocationPicker";
 import Spinner from "@/components/Spinner";
+import { SealedMiniThumb, SealedPhotoBlock } from "@/components/SealedPhoto";
 import {
   createSealed,
+  setSealedHideStockAction,
   deleteSealedLotAction,
   deleteSealedUnitAction,
   updateSealedLotAction,
@@ -52,6 +54,21 @@ import {
   type SealedFormValues,
 } from "@/lib/sealedForm";
 import type { SealedViewUnit } from "@/lib/sealedView";
+import { sealedProductKey } from "@/lib/sealed-images/key";
+import { sealedGroupKey } from "@/lib/sealed-images/precedence";
+import {
+  PHOTO_SAVED,
+  addPhotoOutcome,
+  checkPhotoFile,
+  initialPhotoState,
+  photoForName,
+  photoReducer,
+  photoView,
+  planAddPhoto,
+  shownImage,
+  type SealedPhotoMap,
+} from "@/lib/sealed-images/photoState";
+import { removeSealedPhoto, uploadSealedPhoto } from "@/lib/sealed-images/upload";
 
 // Sealed add / edit drawer (Daisy's sealed forms spec, Dec 5 2026). The card
 // editor's shell, sized to the spec: a 480px right drawer from 700px up, a
@@ -65,6 +82,9 @@ export type SealedEditTarget =
   | { mode: "combined"; units: SealedViewUnit[]; unit: SealedViewUnit };
 
 export type SealedEditDone = { message: string; ids: number[] };
+
+/** The lot's stored units, lowest id first (its photo key is the first one's). */
+const byId = (units: readonly SealedViewUnit[]) => [...units].sort((a, b) => a.id - b.id);
 
 const TITLES: Record<SealedFormMode, string> = {
   add: "Add sealed",
@@ -254,14 +274,20 @@ export default function SealedEditor({
   target,
   locations,
   suggestions,
+  photos = {},
   onClose,
   onDone,
+  onNotice,
 }: {
   target: SealedEditTarget;
   locations: readonly string[];
   suggestions: readonly ProductSuggestion[];
+  /** Sealed-tab photos per group (page.tsx, loadSealedPhotos). */
+  photos?: SealedPhotoMap;
   onClose: () => void;
   onDone: (r: SealedEditDone) => void;
+  /** Toast + refresh WITHOUT closing (photo saves, a failed ADD photo). */
+  onNotice?: (r: SealedEditDone) => void;
 }) {
   const uid = useId();
   const fid = (k: string) => `${uid}-${k}`;
@@ -293,7 +319,36 @@ export default function SealedEditor({
   const [notesOpen, setNotesOpen] = useState(() => base.notes !== "");
   const [pending, startTransition] = useTransition();
 
-  const dirty = isDirty(payMode, values, base);
+  // ---- photo (Daisy's sealed photos spec). Lives apart from the form: a
+  // photo action saves on its own and never makes the form dirty. ADD holds
+  // the file until Save (that one does count as unsaved).
+  const [photo, dispatchPhoto] = useReducer(
+    photoReducer,
+    target.mode === "add" ? null : (photos[sealedGroupKey(byId(target.units)[0])] ?? null),
+    initialPhotoState,
+  );
+  const photoFile = useRef<{ file: File; preview: string; productName: string; incomingPath?: string } | null>(null);
+  const previews = useRef<string[]>([]);
+  useEffect(() => {
+    const list = previews.current;
+    return () => list.forEach((u) => URL.revokeObjectURL(u));
+  }, []);
+  const photoBlockRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const [focusPhoto, setFocusPhoto] = useState(0);
+  useEffect(() => {
+    if (!focusPhoto || pending) return;
+    photoBlockRef.current?.scrollIntoView({ block: "start" });
+    (retryRef.current ?? photoBlockRef.current?.querySelector<HTMLElement>("button:not([disabled])"))?.focus({ preventScroll: true });
+    setFocusPhoto(0);
+  }, [focusPhoto, pending]);
+  useEffect(() => {
+    if (!photo.justSaved) return;
+    const t = setTimeout(() => dispatchPhoto({ type: "settled" }), 1200);
+    return () => clearTimeout(t);
+  }, [photo.justSaved]);
+
+  const dirty = isDirty(payMode, values, base) || (mode === "add" && photo.local != null);
   const dirtyRef = useRef(dirty);
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -311,6 +366,95 @@ export default function SealedEditor({
     if (dirtyRef.current) setConfirming("close");
     else onCloseRef.current();
   }, []);
+
+  // ADD: the typed name's existing product (if any) shows read-only.
+  const addMatch = mode === "add" ? photoForName(photos, values.product_name) : null;
+  const photoNow = mode === "add" ? { ...photo, upload: addMatch?.upload ?? null, stock: addMatch?.stock ?? null, hidden: false } : photo;
+  const pv = photoView(photoNow, { add: mode === "add" });
+  const photoKey = byId(units)[0]?.product_key ?? sealedProductKey(values.product_name);
+
+  /** Upload the file in photoFile. true = saved. */
+  async function sendPhoto(): Promise<boolean> {
+    const j = photoFile.current;
+    if (!j) return false;
+    dispatchPhoto({ type: "start", preview: j.preview });
+    const r = await uploadSealedPhoto(j.file, j.productName, (p) => dispatchPhoto({ type: "progress", progress: p }), {
+      incomingPath: j.incomingPath,
+    });
+    if (r.ok) {
+      photoFile.current = null;
+      const img = r.image ?? { thumbUrl: j.preview, mainUrl: j.preview };
+      dispatchPhoto({ type: "saved", upload: { thumbUrl: img.thumbUrl, mainUrl: img.mainUrl } });
+      return true;
+    }
+    j.incomingPath = r.incomingPath;
+    if (!r.retry) photoFile.current = null;
+    dispatchPhoto({ type: "failed", message: r.message, retry: r.retry, preview: r.retry ? j.preview : null });
+    return false;
+  }
+  const photoSaved = (ok: boolean) => {
+    if (ok) onNotice?.({ message: PHOTO_SAVED, ids: [] });
+  };
+
+  function onPhotoFile(file: File) {
+    const c = checkPhotoFile(file);
+    if (!c.ok) {
+      dispatchPhoto({ type: "invalid", message: c.error });
+      return;
+    }
+    const preview = URL.createObjectURL(file);
+    previews.current.push(preview);
+    if (mode === "add") {
+      photoFile.current = { file, preview, productName: "" };
+      dispatchPhoto({ type: "hold", preview });
+      return;
+    }
+    photoFile.current = { file, preview, productName: photoKey };
+    void sendPhoto().then(photoSaved);
+  }
+
+  async function onPhotoRemove() {
+    if (mode === "add") {
+      photoFile.current = null;
+      dispatchPhoto({ type: "unhold" });
+      return;
+    }
+    dispatchPhoto({ type: "busy" });
+    if (await removeSealedPhoto(photoKey)) {
+      dispatchPhoto({ type: "removed" });
+      photoSaved(true);
+    } else dispatchPhoto({ type: "opFailed", message: "Couldn't remove the photo. Try again." });
+  }
+
+  /** Hide / show the stock image for the whole lot (the lot update path). */
+  async function onPhotoStock(hide: boolean) {
+    dispatchPhoto({ type: "busy" });
+    let ok = false;
+    try {
+      const r = await setSealedHideStockAction(lotId ? { lotId } : { unitIds: units.map((u) => u.id) }, hide);
+      ok = r.ok;
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      dispatchPhoto({ type: "hidden", hidden: hide });
+      photoSaved(true);
+    } else dispatchPhoto({ type: "opFailed", message: "Couldn't update the photo. Try again." });
+  }
+
+  /** ADD's photo failed after the units were created: LOT EDIT, on the photo block. */
+  function reopenAsLot(created: SealedViewUnit[]) {
+    dispatchPhoto({ type: "product", upload: addMatch?.upload ?? null, stock: addMatch?.stock ?? null });
+    dispatchPhoto({ type: "unhold" });
+    setUnits(created);
+    setMode("lot");
+    setValues(formFromStored(created, null, today));
+    setErrors({});
+    setShowSummary(false);
+    setBanner(null);
+    setConfirming(null);
+    setFocusPhoto((n) => n + 1);
+  }
 
   const showAdd = mode === "add";
   const showProduct = mode !== "unit";
@@ -411,7 +555,21 @@ export default function SealedEditor({
         if (p.add) {
           const r = await createSealed(p.add);
           if (!r.ok) return failed(r, retrySave);
-          onDone({ message: addedToast(r.units.length), ids: r.units.map((u) => u.id) });
+          const ids = r.units.map((u) => u.id);
+          // A held photo uploads only now, keyed by the new units' name.
+          const plan = planAddPhoto({ created: true, hasFile: photoFile.current != null, productName: byId(r.units)[0]?.product_name ?? "" });
+          if (!plan.upload || !photoFile.current) {
+            onDone({ message: addedToast(r.units.length), ids });
+            return;
+          }
+          photoFile.current.productName = plan.productName;
+          const out = addPhotoOutcome({ addedToast: addedToast(r.units.length), photo: (await sendPhoto()) ? "saved" : "failed" });
+          if (!out.reopenLot) {
+            onDone({ message: out.toast, ids });
+            return;
+          }
+          onNotice?.({ message: out.toast, ids });
+          reopenAsLot(r.units);
           return;
         }
         const ids = new Set<number>();
@@ -595,8 +753,23 @@ export default function SealedEditor({
 
   // ---- sections
   const productSection = showProduct && (
-    <fieldset className="se-sec" disabled={!lotEditable}>
+    <fieldset className="se-sec">
       <legend className="se-h">Product</legend>
+      <SealedPhotoBlock
+        view={pv}
+        name={mode === "add" ? values.product_name : (byId(units)[0]?.product_name ?? "")}
+        justSaved={photo.justSaved}
+        disabled={pending}
+        blockRef={photoBlockRef}
+        retryRef={retryRef}
+        onFile={onPhotoFile}
+        onRetry={() => void sendPhoto().then(photoSaved)}
+        onRemove={() => void onPhotoRemove()}
+        onAskRemove={(open) => dispatchPhoto({ type: "askRemove", open })}
+        onStock={(hide) => void onPhotoStock(hide)}
+      />
+      {/* Product fields only: a lot-less unit can still change its photo. */}
+      <fieldset className="se-sec" disabled={!lotEditable}>
       {!lotEditable && <p className="se-help">This unit has no lot, so its product and purchase details can&rsquo;t be edited here.</p>}
       {textInput("product_name", "Product name", {
         list: fid("names"),
@@ -654,6 +827,7 @@ export default function SealedEditor({
         () => false,
         (v) => (v === "pc" ? setMany({ category: "pc", intent: "" }) : set("category", v)),
       )}
+      </fieldset>
     </fieldset>
   );
 
@@ -849,6 +1023,8 @@ export default function SealedEditor({
   );
 
   const unitSummary = mode === "unit" && unit && (
+    <div className="se-lotrow">
+    <SealedMiniThumb image={shownImage(photo)} name={unit.product_name} />
     <div className="se-lot">
       <div className="min-w-0">
         <p className="se-lot-name">{unit.product_name}</p>
@@ -869,6 +1045,7 @@ export default function SealedEditor({
           Edit lot ›
         </button>
       )}
+    </div>
     </div>
   );
 
