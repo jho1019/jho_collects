@@ -170,11 +170,12 @@ send only the fields that changed.
 
 Est value: typing a value different from the stored one makes it manual
 (violet M, "Manual · today"). A stored non-manual estimate shows as
-"CDP $X · date" (or the raw source, e.g. `ebay_sold`) with a "Use CDP" link
-that puts the stored value back, which then isn't sent, so its source stays.
+its source label and date ("eBay sold $520.00 · Dec 2"; raw tokens are never
+shown) with a "Reset to eBay sold" link that puts the stored value back, which
+then isn't sent, so its source stays. No link when the stored source is manual.
 
 Status transitions: held ⇄ listed; held / listed → sold (needs a price;
-"Sold on" channel defaults to Other; written by `sell_sealed_product`) or →
+"Sold on" channel is required, no default; written by `sell_sealed_product`) or →
 opened (`open_sealed_product`, opened today). Listed → held clears list
 price, date and channel. Sold and opened are final: UNIT EDIT shows them as
 read-only text with the date. PC units can't be listed or sold and have no

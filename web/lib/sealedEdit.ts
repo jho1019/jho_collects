@@ -123,6 +123,8 @@ export const MSG = {
   listPrice: "Add a list price",
   listPricePositive: "List price must be more than $0",
   soldPrice: "Add a sold price",
+  /** Sold on is required: no default channel (Daisy #57). */
+  soldPlatform: "Pick where it sold",
 } as const;
 
 // ---------------------------------------------------------------- parsers
@@ -281,7 +283,7 @@ export function validateSealedAdd(raw: unknown, today: string): ValidateAddResul
   } else if (v.status === "sold") {
     take(errors, v, "sold_price", money(o.sold_price, { required: MSG.soldPrice }));
     take(errors, v, "sold_on", blank(o.sold_on) ? { value: today } : date(o.sold_on, today));
-    take(errors, v, "sold_platform", blank(o.sold_platform) ? { value: "other" } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold."));
+    take(errors, v, "sold_platform", blank(o.sold_platform) ? { error: MSG.soldPlatform } : oneOf(o.sold_platform, SEALED_PLATFORMS, MSG.soldPlatform));
     after("sold_on", v.sold_on);
     if (!errors.sold_price && !errors.qty && v.sold_price != null && v.qty * moneyToCents(v.sold_price) > MAX_CENTS) {
       errors.sold_price = "The lot total must be under $100,000,000.";
@@ -463,7 +465,7 @@ export function validateSealedUnitPatch(
     } else if (to === "sold" && from !== "sold") {
       const price = money(o.sold_price, { required: MSG.soldPrice });
       const on = blank(o.sold_on) ? { value: today } : date(o.sold_on, today);
-      const plat = blank(o.sold_platform) ? { value: "other" as const } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold.");
+      const plat = blank(o.sold_platform) ? { error: MSG.soldPlatform } : oneOf(o.sold_platform, SEALED_PLATFORMS, MSG.soldPlatform);
       if ("error" in price) errors.sold_price = price.error;
       if ("error" in on) errors.sold_on = on.error;
       else notBefore("sold_on", on.value);
@@ -638,7 +640,7 @@ export function validateSealedLotSale(
   take(errors, v, "qty", blank(o.qty) ? { value: onHand.length } : intInRange(o.qty, 1, onHand.length, `Sell 1 to ${onHand.length}.`));
   take(errors, v, "sold_price", money(o.sold_price, { required: MSG.soldPrice }));
   take(errors, v, "sold_on", blank(o.sold_on) ? { value: today } : date(o.sold_on, today));
-  take(errors, v, "sold_platform", blank(o.sold_platform) ? { value: "other" } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold."));
+  take(errors, v, "sold_platform", blank(o.sold_platform) ? { error: MSG.soldPlatform } : oneOf(o.sold_platform, SEALED_PLATFORMS, MSG.soldPlatform));
   const latest = onHand.reduce<string | null>((m, u) => (u.acquired_on != null && (m == null || u.acquired_on > m) ? u.acquired_on : m), null);
   if (!errors.sold_on && latest != null && v.sold_on < latest) {
     errors.sold_on = beforePurchaseMessage("sold_on", latest);

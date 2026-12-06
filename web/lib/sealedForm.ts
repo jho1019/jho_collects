@@ -86,7 +86,8 @@ export function blankForm(today: string): SealedFormValues {
     listed_on: today,
     sold_price: "",
     sold_on: today,
-    sold_platform: "other",
+    // Required with no default: the select starts on "Pick channel".
+    sold_platform: "",
   };
 }
 
@@ -117,7 +118,9 @@ export function formFromStored(units: readonly SealedViewUnit[], unit: SealedVie
     listed_on: unit?.listed_on ?? today,
     sold_price: "",
     sold_on: today,
-    sold_platform: "other",
+    // Blank like ADD. A sold unit is final (no Sold on select); its channel
+    // lives on the sale transaction, not on sealed_products.
+    sold_platform: "",
   };
 }
 
@@ -352,16 +355,25 @@ export function qtyHelper(mode: "add" | "lot", qty: string, stored: number): str
   return `Adds ${grow} ${grow === 1 ? "unit" : "units"} (held, same cost)`;
 }
 
-/** Display name for an est_value_source: CDP for 'cdp', the raw source otherwise. */
-export const sourceLabel = (s: string) => (s === "cdp" ? "CDP" : s);
+const SOURCE_LABEL: Record<string, string> = { cdp: "Card Dealer Pro", ebay_sold: "eBay sold", manual: "Manual" };
+
+/**
+ * Display name for an est_value_source. Never a raw token: known sources are
+ * mapped, anything else is humanized ("card_ladder" → "Card ladder").
+ */
+export function sourceLabel(s: string): string {
+  if (SOURCE_LABEL[s]) return SOURCE_LABEL[s];
+  const t = s.replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : "Unknown";
+}
 
 export type EstInfo = {
   /** Show the violet M and `manualText`. */
   manual: boolean;
   manualText: string | null;
-  /** A stored non-manual estimate: "CDP $X · Nov 20" and a "Use CDP" link. */
-  source: { label: string; text: string; restore: string } | null;
-  /** The field differs from the stored non-manual value: offer the link. */
+  /** A stored non-manual estimate: "eBay sold $X · Dec 2" and a "Reset to eBay sold" link. */
+  source: { label: string; text: string; restore: string; link: string } | null;
+  /** The field differs from a stored non-manual value: offer the link. Never for a manual source. */
   canRestore: boolean;
 };
 
@@ -382,6 +394,7 @@ export function estInfo(value: string, unit: Pick<SealedViewUnit, "est_value" | 
           label: sourceLabel(src),
           text: `${sourceLabel(src)} ${moneyText(stored)}${unit?.est_valued_on ? ` · ${shortDate(unit.est_valued_on)}` : ""}`,
           restore: storedText,
+          link: `Reset to ${sourceLabel(src)}`,
         }
       : null;
   if (typed && changed) return { manual: true, manualText: "Manual · today", source, canRestore: source != null };
@@ -442,8 +455,15 @@ export function applySuggestion(v: SealedFormValues, s: ProductSuggestion): Seal
 }
 
 // ----------------------------------------------------------------- copy
-/** UNIT EDIT lot summary: "$1,230.00 paid", or "cost unknown". */
-export const lotPaidText = (cents: number, hasCost: boolean) => (hasCost ? `${moneyText(cents)} paid` : "cost unknown");
+/**
+ * UNIT EDIT lot summary, per unit first: { paid: "$410.00 paid", lot: "lot $1,230.00" }.
+ * No unit cost: no invented $0.00 (paid null). No known cost in the lot: "cost unknown".
+ * The component renders lot on its own line at 390 when it doesn't fit (CSS).
+ */
+export function lotPaidText(unitCents: number | null, lotCents: number, lotHasCost: boolean): { paid: string | null; lot: string } {
+  if (!lotHasCost) return { paid: null, lot: "cost unknown" };
+  return { paid: unitCents == null ? null : `${moneyText(unitCents)} paid`, lot: `lot ${moneyText(lotCents)}` };
+}
 
 export const unitsWord = (n: number) => `${n} ${n === 1 ? "unit" : "units"}`;
 export const addedToast = (n: number) => `Added ${unitsWord(n)}`;
@@ -458,8 +478,8 @@ export function deleteConfirm(units: readonly Pick<SealedViewUnit, "status">[], 
   const sold = units.filter((u) => u.status === "sold").length;
   if (sold === 0) return head;
   return sold === 1
-    ? `${head} Its sale stays in your ledger and will show as missing cost.`
-    : `${head} Their sales stay in your ledger and will show as missing cost.`;
+    ? `${head} Its sale stays in your ledger but will show without a cost.`
+    : `${head} Their sales stay in your ledger but will show without a cost.`;
 }
 
 /** UNIT EDIT read-only status for a final unit: "Sold · Nov 20". */

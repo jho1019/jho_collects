@@ -10,6 +10,7 @@ import {
   mapSealedWriteError,
   moneyToCents,
   validateSealedAdd,
+  validateSealedLotSale,
   validateSealedLotPatch,
   validateSealedUnitPatch,
   type CurrentLotUnit,
@@ -109,17 +110,19 @@ describe("validateSealedAdd", () => {
     expect(r.ok && r.value).toMatchObject({ list_price: "89.99", listed_on: TODAY, list_channel: "ebay" });
   });
 
-  it("sold needs a price (>= 0, per unit); defaults date today and platform other", () => {
+  it("sold needs a price (>= 0, per unit) and a channel (no default); date defaults today", () => {
     expect(errs(add({ status: "sold" })).sold_price).toBeTruthy();
-    const r = add({ status: "sold", sold_price: "0" });
-    expect(r.ok && r.value).toMatchObject({ sold_price: "0.00", sold_on: TODAY, sold_platform: "other" });
-    expect(errs(add({ status: "sold", sold_price: "10", sold_platform: "na" })).sold_platform).toBeTruthy();
+    expect(errs(add({ status: "sold", sold_price: "0" })).sold_platform).toBe("Pick where it sold");
+    expect(errs(add({ status: "sold", sold_price: "0", sold_platform: "  " })).sold_platform).toBe("Pick where it sold");
+    const r = add({ status: "sold", sold_price: "0", sold_platform: "card_show" });
+    expect(r.ok && r.value).toMatchObject({ sold_price: "0.00", sold_on: TODAY, sold_platform: "card_show" });
+    expect(errs(add({ status: "sold", sold_price: "10", sold_platform: "na" })).sold_platform).toBe("Pick where it sold");
   });
 
   it("sold before purchase or in the future is rejected", () => {
     expect(errs(add({ status: "sold", sold_price: "10", sold_on: "2026-11-19" })).sold_on).toMatch(/before/);
     expect(errs(add({ status: "sold", sold_price: "10", sold_on: "2026-12-06" })).sold_on).toMatch(/future/);
-    expect(add({ status: "sold", sold_price: "10", sold_on: "2026-11-20" }).ok).toBe(true);
+    expect(add({ status: "sold", sold_price: "10", sold_on: "2026-11-20", sold_platform: "ebay" }).ok).toBe(true);
   });
 
   it("opened defaults opened_on to today", () => {
@@ -209,9 +212,10 @@ describe("validateSealedUnitPatch", () => {
     expect(r.ok && r.update).toEqual({});
   });
 
-  it("listed -> sold goes through the sell RPC with defaults", () => {
-    const r = v({ status: "sold", sold_price: "25" }, { status: "listed", list_price: "30.00" });
-    expect(r.ok && r.action).toEqual({ kind: "sell", price: "25.00", on: TODAY, platform: "other" });
+  it("listed -> sold goes through the sell RPC; channel required, date defaults", () => {
+    expect(errs(v({ status: "sold", sold_price: "25" }, { status: "listed", list_price: "30.00" })).sold_platform).toBe("Pick where it sold");
+    const r = v({ status: "sold", sold_price: "25", sold_platform: "ebay" }, { status: "listed", list_price: "30.00" });
+    expect(r.ok && r.action).toEqual({ kind: "sell", price: "25.00", on: TODAY, platform: "ebay" });
     expect(errs(v({ status: "sold" })).sold_price).toBeTruthy();
     expect(errs(v({ status: "sold", sold_price: "5", sold_on: "2026-11-01" })).sold_on).toMatch(/before/);
   });
@@ -309,5 +313,15 @@ describe("mapSealedWriteError", () => {
       message: "Couldn't save the sealed product.",
     });
     expect(mapSealedWriteError({ code: "P0001", message: "lot x has 1 unit(s) on hand, cannot sell 2" }).message).toMatch(/on hand/);
+  });
+});
+
+describe("validateSealedLotSale: Sold on is required", () => {
+  const held = [{ status: "held", category: "business", acquired_on: "2026-11-20" }] as const;
+  it("blank channel is an error, not a default", () => {
+    const r = validateSealedLotSale({ sold_price: "10" }, TODAY, held);
+    expect(!r.ok && r.errors.sold_platform).toBe("Pick where it sold");
+    const ok = validateSealedLotSale({ sold_price: "10", sold_platform: "local" }, TODAY, held);
+    expect(ok.ok && ok.value.sold_platform).toBe("local");
   });
 });

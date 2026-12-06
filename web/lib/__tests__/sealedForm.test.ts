@@ -18,6 +18,7 @@ import {
   formFromStored,
   isDirty,
   lotPaidText,
+  sourceLabel,
   lotPayload,
   matchSuggestion,
   productSuggestions,
@@ -72,7 +73,17 @@ const filled = (over: Partial<SealedFormValues> = {}): SealedFormValues => ({
 
 describe("ADD payload", () => {
   it("defaults: Business, qty 1, today, Held, intent unset", () => {
-    expect(blankForm(TODAY)).toMatchObject({ category: "business", qty: "1", acquired_on: TODAY, status: "held", intent: "", sold_platform: "other" });
+    expect(blankForm(TODAY)).toMatchObject({ category: "business", qty: "1", acquired_on: TODAY, status: "held", intent: "", sold_platform: "" });
+  });
+
+  it("Sold on has no default: blank until picked, then sent as picked", () => {
+    const u = unit();
+    expect(formFromStored([u], u, TODAY).sold_platform).toBe("");
+    const errs = checkForm("add", filled({ status: "sold", sold_price: "70" }), blankForm(TODAY), TODAY, { units: [], unit: null });
+    expect(errs.sold_platform).toBe("Pick where it sold");
+    const b = formFromStored([u], u, TODAY);
+    expect(checkForm("unit", { ...b, status: "sold", sold_price: "70" }, b, TODAY, { units: [u], unit: u }).sold_platform).toBe("Pick where it sold");
+    expect(checkForm("add", filled({ status: "sold", sold_price: "70", sold_platform: "lcs" }), blankForm(TODAY), TODAY, { units: [], unit: null })).toEqual({});
   });
 
   it("leaves out the fields of other statuses", () => {
@@ -80,7 +91,8 @@ describe("ADD payload", () => {
     expect(p).not.toHaveProperty("list_price");
     expect(p).not.toHaveProperty("sold_price");
     expect(addPayload(filled({ status: "listed", list_price: "99" }))).toMatchObject({ list_price: "99", listed_on: TODAY });
-    expect(addPayload(filled({ status: "sold", sold_price: "70" }))).toMatchObject({ sold_price: "70", sold_on: TODAY, sold_platform: "other" });
+    expect(addPayload(filled({ status: "sold", sold_price: "70" }))).toMatchObject({ sold_price: "70", sold_on: TODAY, sold_platform: "" });
+    expect(addPayload(filled({ status: "sold", sold_price: "70", sold_platform: "ebay" }))).toMatchObject({ sold_platform: "ebay" });
   });
 
   it("PC never sends an intent", () => {
@@ -154,23 +166,24 @@ describe("dirty detection", () => {
   });
 });
 
-describe("est value: CDP / manual stamping", () => {
+describe("est value: source labels / manual stamping", () => {
   const u = unit({ est_value: 45000, est_value_source: "cdp", est_valued_on: "2026-12-01" });
 
   it("stored CDP value: helper text, no M, no link while untouched", () => {
     expect(estInfo("450.00", u)).toEqual({
       manual: false,
       manualText: null,
-      source: { label: "CDP", text: "CDP $450.00 · Dec 1", restore: "450.00" },
+      source: { label: "Card Dealer Pro", text: "Card Dealer Pro $450.00 · Dec 1", restore: "450.00", link: "Reset to Card Dealer Pro" },
       canRestore: false,
     });
   });
 
-  it("typing a different value makes it manual and offers Use CDP", () => {
+  it("typing a different value makes it manual and offers Reset to Card Dealer Pro", () => {
     const e = estInfo("500", u);
     expect(e.manual).toBe(true);
     expect(e.manualText).toBe("Manual · today");
     expect(e.canRestore).toBe(true);
+    expect(e.source?.link).toBe("Reset to Card Dealer Pro");
     // Restoring puts back the stored string: no est change is sent, so the server keeps 'cdp'.
     const base = formFromStored([u], u, TODAY);
     expect(unitPayload({ ...base, est_value: e.source!.restore }, base)).toEqual({});
@@ -181,8 +194,28 @@ describe("est value: CDP / manual stamping", () => {
     expect(r.ok && r.update).toEqual({ est_value: "500.00", est_value_source: "manual", est_valued_on: TODAY });
   });
 
-  it("other sources show raw; a stored manual value keeps its date", () => {
-    expect(estInfo("", unit({ est_value: 1200, est_value_source: "ebay_sold", est_valued_on: "2026-11-02" })).source?.text).toBe("ebay_sold $12.00 · Nov 2");
+  it("sources are labelled, never raw tokens", () => {
+    expect(sourceLabel("cdp")).toBe("Card Dealer Pro");
+    expect(sourceLabel("ebay_sold")).toBe("eBay sold");
+    expect(sourceLabel("manual")).toBe("Manual");
+    expect(sourceLabel("card_ladder")).toBe("Card ladder");
+    expect(sourceLabel("psa__price_guide")).toBe("Psa price guide");
+    const e = estInfo("520.00", unit({ est_value: 52000, est_value_source: "ebay_sold", est_valued_on: "2026-12-02" }));
+    expect(e.source).toMatchObject({ text: "eBay sold $520.00 · Dec 2", link: "Reset to eBay sold" });
+    expect(e.canRestore).toBe(false);
+    const typed = estInfo("480", unit({ est_value: 52000, est_value_source: "ebay_sold", est_valued_on: "2026-12-02" }));
+    expect(typed).toMatchObject({ manual: true, manualText: "Manual · today", canRestore: true });
+    expect(typed.source?.link).toBe("Reset to eBay sold");
+    expect(estInfo("", unit({ est_value: 1200, est_value_source: "card_ladder", est_valued_on: null })).source?.text).toBe("Card ladder $12.00");
+  });
+
+  it("stored manual source: no reset link, even when the typed value differs", () => {
+    const m = unit({ est_value: 1200, est_value_source: "manual", est_valued_on: "2026-11-02" });
+    expect(estInfo("15", m)).toMatchObject({ manual: true, manualText: "Manual · today", source: null, canRestore: false });
+    expect(estInfo("", m)).toMatchObject({ source: null, canRestore: false });
+  });
+
+  it("a stored manual value keeps its date", () => {
     expect(estInfo("12.00", unit({ est_value: 1200, est_value_source: "manual", est_valued_on: "2026-11-02" }))).toMatchObject({ manual: true, manualText: "Manual · Nov 2", source: null });
   });
 
@@ -233,16 +266,17 @@ describe("errors: copy, ordering, first bad field", () => {
 });
 
 describe("read-outs", () => {
-  it("unit-edit lot summary uses the Sealed tab money format", () => {
-    expect(lotPaidText(41000, true)).toBe("$410.00 paid");
-    expect(lotPaidText(123000, true)).toBe("$1,230.00 paid");
-    expect(lotPaidText(0, true)).toBe("$0.00 paid");
-    expect(lotPaidText(0, false)).toBe("cost unknown");
+  it("unit-edit lot summary: per-unit paid first, then the lot total", () => {
+    expect(lotPaidText(41000, 123000, true)).toEqual({ paid: "$410.00 paid", lot: "lot $1,230.00" });
+    // A real $0 cost is shown; a missing unit cost is not invented as $0.00.
+    expect(lotPaidText(0, 0, true)).toEqual({ paid: "$0.00 paid", lot: "lot $0.00" });
+    expect(lotPaidText(null, 82000, true)).toEqual({ paid: null, lot: "lot $820.00" });
+    expect(lotPaidText(null, 0, false)).toEqual({ paid: null, lot: "cost unknown" });
   });
 
   it("estimate source text has a thousands separator; restore value stays plain", () => {
     const info = estInfo("", { est_value: 123456, est_value_source: "cdp", est_valued_on: "2026-12-01" });
-    expect(info.source?.text).toBe("CDP $1,234.56 · Dec 1");
+    expect(info.source?.text).toBe("Card Dealer Pro $1,234.56 · Dec 1");
     expect(info.source?.restore).toBe("1234.56");
   });
 
@@ -288,10 +322,10 @@ describe("read-outs", () => {
   it("delete copy: sold sales stay in the ledger", () => {
     expect(deleteConfirm([unit()], false)).toBe("Delete this unit? This can't be undone.");
     expect(deleteConfirm([unit({ status: "sold" })], false)).toBe(
-      "Delete this unit? This can't be undone. Its sale stays in your ledger and will show as missing cost.",
+      "Delete this unit? This can't be undone. Its sale stays in your ledger but will show without a cost.",
     );
     expect(deleteConfirm([unit(), unit({ status: "sold" }), unit({ status: "sold" })], true)).toBe(
-      "Delete this lot (3 units)? This can't be undone. Their sales stay in your ledger and will show as missing cost.",
+      "Delete this lot (3 units)? This can't be undone. Their sales stay in your ledger but will show without a cost.",
     );
     expect(deletedToast(1)).toBe("Deleted 1 unit");
     expect(addedToast(2)).toBe("Added 2 units");

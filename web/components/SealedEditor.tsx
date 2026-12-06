@@ -165,21 +165,58 @@ function Shell({
       const bottom = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
       setKb(bottom > 40 ? { bottom, height: Math.min(window.innerHeight * 0.92, vv.height - 8) } : null);
     };
+    const panel = panelRef.current;
+    // Footer clearance (Daisy #57 item 6). --se-foot-h = how much of the
+    // scroll area the sticky Cancel / Save bar covers: its own height
+    // (safe-area padding included) plus anything below the visual viewport
+    // when the keyboard moves it. sealed.css pads .se-scroll by that + 24px,
+    // as padding-bottom AND scroll-padding-bottom.
+    const footClear = () => {
+      const scroll = panel?.querySelector<HTMLElement>(".se-scroll");
+      const foot = panel?.querySelector<HTMLElement>(".se-foot");
+      if (!scroll || !foot) return null;
+      const f = foot.getBoundingClientRect();
+      const visibleTop = Math.min(f.top, vv.offsetTop + vv.height - f.height);
+      return { scroll, top: visibleTop, cover: Math.ceil(f.height + Math.max(0, scroll.getBoundingClientRect().bottom - visibleTop)) };
+    };
+    const syncFoot = () => {
+      const c = footClear();
+      if (c) panel?.style.setProperty("--se-foot-h", `${c.cover}px`);
+    };
     const onFocus = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
       if (!mq.matches || !t?.matches?.("input, select, textarea")) return;
-      setTimeout(() => t.scrollIntoView({ block: "nearest" }), 250);
+      setTimeout(() => {
+        t.scrollIntoView({ block: "nearest" });
+        // Read-outs tied to the field (cost → "Total $X", marked
+        // data-clear-foot) must clear the footer by 16px, not just the input.
+        syncFoot();
+        const c = footClear();
+        for (const id of (t.getAttribute("aria-describedby") ?? "").split(" ")) {
+          const r = id ? document.getElementById(id) : null;
+          if (!c || !r?.hasAttribute("data-clear-foot")) continue;
+          const over = r.getBoundingClientRect().bottom - (c.top - 16);
+          if (over > 0) c.scroll.scrollBy({ top: over });
+        }
+      }, 250);
     };
     update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    mq.addEventListener("change", update);
-    const panel = panelRef.current;
+    syncFoot();
+    const onVv = () => {
+      update();
+      requestAnimationFrame(syncFoot);
+    };
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncFoot);
+    for (const el of panel?.querySelectorAll(".se-foot, .se-scroll") ?? []) ro?.observe(el);
+    vv.addEventListener("resize", onVv);
+    vv.addEventListener("scroll", onVv);
+    mq.addEventListener("change", onVv);
     panel?.addEventListener("focusin", onFocus);
     return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-      mq.removeEventListener("change", update);
+      ro?.disconnect();
+      vv.removeEventListener("resize", onVv);
+      vv.removeEventListener("scroll", onVv);
+      mq.removeEventListener("change", onVv);
       panel?.removeEventListener("focusin", onFocus);
     };
   }, []);
@@ -452,7 +489,7 @@ export default function SealedEditor({
     </label>
   );
 
-  const textInput = (k: FormField, text: string, opts: { list?: string; inputMode?: "numeric"; maxLength?: number; onChange?: (v: string) => void } = {}) => (
+  const textInput = (k: FormField, text: string, opts: { list?: string; inputMode?: "numeric"; maxLength?: number; className?: string; onChange?: (v: string) => void } = {}) => (
     <div>
       {label(k, text)}
       <input
@@ -465,7 +502,7 @@ export default function SealedEditor({
         maxLength={opts.maxLength}
         value={values[k]}
         onChange={(e) => (opts.onChange ? opts.onChange(e.target.value) : set(k, e.target.value))}
-        className="field w-full"
+        className={opts.className ? `field w-full ${opts.className}` : "field w-full"}
         {...errProps(k)}
       />
       {errLine(k)}
@@ -553,6 +590,7 @@ export default function SealedEditor({
   const sportOptions = values.sport && !(SEALED_SPORTS as readonly string[]).includes(values.sport) ? [...SEALED_SPORTS, values.sport] : SEALED_SPORTS;
   const lotPaid = units.reduce((s, u) => s + (u.acquisition_cost ?? 0), 0);
   const lotHasCost = units.some((u) => u.acquisition_cost != null);
+  const paid = lotPaidText(unit?.acquisition_cost ?? null, lotPaid, lotHasCost);
   const deleteUnits = mode === "lot" ? units : unit ? [unit] : [];
 
   // ---- sections
@@ -563,6 +601,7 @@ export default function SealedEditor({
       {textInput("product_name", "Product name", {
         list: fid("names"),
         maxLength: 120,
+        className: "se-name",
         onChange: (v) => {
           const s = matchSuggestion(suggestions, v);
           if (s && s.product_name !== values.product_name) {
@@ -661,7 +700,7 @@ export default function SealedEditor({
       </div>
       <div>
         {moneyInput("cost_per_unit", "Cost per unit", undefined, `${fid("total")}`)}
-        <p id={fid("total")} className="se-total" aria-live="polite">
+        <p id={fid("total")} className="se-total" aria-live="polite" data-clear-foot>
           {total ?? " "}
         </p>
       </div>
@@ -699,6 +738,9 @@ export default function SealedEditor({
         <div>
           {label("sold_platform", "Sold on")}
           <select id={fid("sold_platform")} data-f="sold_platform" value={values.sold_platform} onChange={(e) => set("sold_platform", e.target.value)} className="field w-full" {...errProps("sold_platform")}>
+            <option value="" disabled>
+              Pick channel
+            </option>
             {SEALED_PLATFORMS.map((p) => (
               <option key={p} value={p}>
                 {PLATFORM_LABEL[p] ?? p}
@@ -756,7 +798,7 @@ export default function SealedEditor({
         {est.source && <span>{est.source.text}</span>}
         {est.source && est.canRestore && (
           <button type="button" className="se-link" onClick={() => set("est_value", est.source!.restore)}>
-            Use {est.source.label}
+            {est.source.link}
           </button>
         )}
       </p>
@@ -815,7 +857,11 @@ export default function SealedEditor({
           <span>
             Unit {unitIndex} of {units.length}
           </span>
-          <span>{lotPaidText(lotPaid, lotHasCost)}</span>
+          {paid.paid && <span>{paid.paid}</span>}
+          <span className="se-lot-total">
+            {paid.paid && <span className="se-lot-dot" aria-hidden="true">· </span>}
+            {paid.lot}
+          </span>
         </p>
       </div>
       {lotId && (

@@ -269,7 +269,16 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-x:hover { color: var(--color-ink); }
 .se-form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.se-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px 28px; }
+/* Footer clearance (Daisy #57 item 6): bottom padding AND scroll padding =
+ * footer height + 24px, so the last field (and "Total $X") never sits under
+ * the Cancel / Save bar. --se-foot-h is measured in SealedEditor's Shell
+ * (footer incl. safe-area, plus any keyboard overlap via visualViewport);
+ * 68px is the footer's resting height until it is measured. */
+.se-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 18px calc(var(--se-foot-h, 68px) + 24px);
+  scroll-padding-bottom: calc(var(--se-foot-h, 68px) + 24px);
+}
 .se-foot {
   border-top: 1px solid var(--color-line); background: var(--color-board);
   padding: 12px 18px max(12px, env(safe-area-inset-bottom));
@@ -314,6 +323,8 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
   .se-pair3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .se-pair3 > :last-child { grid-column: 1 / -1; }
 }
+/* Product name keeps its datalist but not the WebKit autocomplete arrow. */
+.se-name::-webkit-calendar-picker-indicator { display: none !important; }
 .se-money { position: relative; }
 .se-money > span {
   position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none;
@@ -323,6 +334,20 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 .se-seg { display: flex; width: 100%; border-radius: 8px; overflow: hidden; }
 .se-seg > button { flex: 1; min-height: 44px; padding: 0 8px; }
 .se-seg > button:disabled { opacity: 0.4; cursor: default; }
+/* Daisy #57 item 7: every inactive, enabled segment looks the same. The shared
+ * .seg primitive styled them only implicitly and applied :hover with no
+ * hover-capability check, so on touch the last-tapped segment (SOLD, after
+ * trying it) kept the brighter ink colour and read as bolder. Pin the
+ * inactive look here and only lift it on real hover. */
+.se-seg > button[aria-pressed="false"]:enabled {
+  font-family: var(--font-display); font-variation-settings: "opsz" 18;
+  font-weight: 700; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--color-ink-muted); background: none; opacity: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .se-seg > button[aria-pressed="false"]:enabled:hover { color: var(--color-ink); }
+}
 .se-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .se-chip {
   min-height: 44px; padding: 0 12px; border: 1px solid var(--color-line); border-radius: 8px;
@@ -332,6 +357,14 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-chip:hover { color: var(--color-ink); }
 .se-chip[aria-pressed="true"] { background: var(--color-amber); border-color: var(--color-amber); color: var(--color-on-amber); }
+/* Daisy #57 item 8: all 7 types on one row in the 480px drawer. Measured with
+ * Big Shoulders: 12px pad / 6px gap needs 486px; 8px / 5px needs 424px, which
+ * fits the 444px content width even with a 15px classic scrollbar. The sheet
+ * (<700px) keeps 12px / 6px and wraps. Height / tap target unchanged. */
+@media (min-width: 700px) {
+  .se-chips { gap: 5px; }
+  .se-chip { padding: 0 8px; }
+}
 .se-step { display: flex; align-items: stretch; gap: 0; width: max-content; }
 .se-step > button {
   width: 44px; height: 44px; border: 1px solid var(--color-line); background: var(--color-cell); color: var(--color-ink);
@@ -374,6 +407,11 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-lot-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 4px; font: 500 12px var(--font-mono); color: var(--color-ink-muted); }
 .se-lot-sub .tg { margin-left: 0; }
+/* "$410.00 paid · lot $1,230.00": on the sheet the lot total gets its own line. */
+@media (max-width: 699.98px) {
+  .se-lot-total { flex-basis: 100%; }
+  .se-lot-dot { display: none; }
+}
 .se-lot-edit { min-height: 44px; white-space: nowrap; }
 
 /* error summary, server banner */

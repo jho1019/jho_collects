@@ -168,13 +168,13 @@ describe("createSealedLot", () => {
 
   it("2 x 64.99 sold at 100 each sends 200.00", async () => {
     const f = fakeClient({}, { sell_sealed_lot: sellLot });
-    await createSealedLot(f.client, { ...input, qty: 2, status: "sold", sold_price: "100" }, TODAY);
-    expect(f.rpcCalls[0].args).toMatchObject({ p_qty: 2, p_item_amount: "200.00", p_platform: "other" });
+    await createSealedLot(f.client, { ...input, qty: 2, status: "sold", sold_price: "100", sold_platform: "collx" }, TODAY);
+    expect(f.rpcCalls[0].args).toMatchObject({ p_qty: 2, p_item_amount: "200.00", p_platform: "collx" });
   });
 
   it("rpc failure deletes the just-inserted rows", async () => {
     const f = fakeClient({}, { sell_sealed_lot: () => ({ error: { code: "P0001", message: "boom" } }) });
-    const r = await createSealedLot(f.client, { ...input, status: "sold", sold_price: "5" }, TODAY);
+    const r = await createSealedLot(f.client, { ...input, status: "sold", sold_price: "5", sold_platform: "ebay" }, TODAY);
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toMatch(/boom/);
     const dels = ops(f.calls, "delete");
