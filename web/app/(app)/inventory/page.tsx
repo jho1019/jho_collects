@@ -28,8 +28,9 @@ export const dynamic = "force-dynamic";
 // "no est_value" and combines with group. Anything else in group is ignored.
 // ?cost=missing (sold-only) wins over them, so its view stays identical.
 //
-// ?view=sealed is the read-only Sealed tab (Daisy's sealed spec §1): it
-// reads sealed_products (SELECT only, RLS) and ignores the card params.
+// ?view=sealed is the Sealed tab (Daisy's sealed spec §1): it reads
+// sealed_products (RLS) and ignores the card params. Its add / edit drawer
+// writes through app/(app)/inventory/sealedActions.ts only.
 // ?view=sealed&est=missing (the dashboard chip) narrows it to held units
 // with no est_value. Without ?view the page is the card inventory, as before.
 const GROUP_WORDS: Record<InventoryGroup, string> = {
@@ -57,7 +58,7 @@ export default async function InventoryPage({
         <h1 className="pg-h1">Inventory</h1>
         <p className="pg-lead">
           {view === "sealed" ? (
-            <>Sealed boxes, blasters and packs, one row per unit. Read-only.</>
+            <>Sealed boxes, blasters and packs, one row per unit.</>
           ) : (
             <>
               Individually tracked cards. Bulk-lot commons stay a single cash row
@@ -80,31 +81,52 @@ export default async function InventoryPage({
 
   if (view === "sealed") {
     const supabase = await createClient();
-    const [{ data: sealedRows, error: sealedError }, { count: cardCount }] = await Promise.all([
+    // The editor's Location pick-list, as on the card tab (lib/cardEdit.ts):
+    // saved spots, then spots in use by cards, sealed units and bulk lots.
+    const [
+      { data: sealedRows, error: sealedError },
+      { count: cardCount },
+      { data: spotRows },
+      { data: cardSpots },
+      { data: bulkSpots },
+    ] = await Promise.all([
       supabase
         .from("sealed_products")
         .select(SEALED_VIEW_COLUMNS)
         .order("acquired_on", { ascending: false, nullsFirst: false })
         .order("id", { ascending: true }),
       supabase.from("cards").select("id", { count: "exact", head: true }).in("status", ["held", "listed"]),
+      supabase.from("inventory_locations").select("name"),
+      supabase.from("cards").select("location").not("location", "is", null),
+      supabase.from("bulk_lots").select("location"),
     ]);
     const units = ((sealedRows ?? []) as unknown as Record<string, unknown>[]).map(normalizeSealedUnit);
+    const tabs = (
+      <InventoryTabs
+        view="sealed"
+        cards={cardCount ?? null}
+        sealed={sealedError ? null : units.filter(isSealedHeld).length}
+      />
+    );
+    const locations = locationOptions(
+      (spotRows ?? []).map((r) => r.name as string | null),
+      [...(cardSpots ?? []).map((r) => r.location as string | null), ...units.map((u) => u.location)],
+      (bulkSpots ?? []).map((r) => r.location as string | null),
+    );
     return (
       <main className="pg">
         {header}
-        <InventoryTabs
-          view="sealed"
-          cards={cardCount ?? null}
-          sealed={sealedError ? null : units.filter(isSealedHeld).length}
-        />
         {sealedError ? (
-          <p className="ban err" role="alert">
-            <span>
-              <b>Couldn&rsquo;t load sealed products.</b> {sealedError.message}
-            </span>
-          </p>
+          <>
+            {tabs}
+            <p className="ban err" role="alert">
+              <span>
+                <b>Couldn&rsquo;t load sealed products.</b> {sealedError.message}
+              </span>
+            </p>
+          </>
         ) : (
-          <SealedInventory units={units} missingEst={missingEst} />
+          <SealedInventory units={units} missingEst={missingEst} tabs={tabs} locations={locations} />
         )}
       </main>
     );

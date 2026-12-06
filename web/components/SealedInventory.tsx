@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, useTransition } from "react";
+import SealedEditor, { type SealedEditDone, type SealedEditTarget } from "@/components/SealedEditor";
+import { productSuggestions } from "@/lib/sealedForm";
 import { money } from "@/lib/dashboard/format";
 import {
   NO_SEALED_FILTERS,
@@ -21,10 +23,37 @@ import {
   type SealedViewUnit,
 } from "@/lib/sealedView";
 
-// Read-only Sealed tab on /inventory (Daisy's sealed spec §1). Every number
-// comes from lib/sealedView.ts; this only filters (client-side, the rows are
-// already loaded) and lays out. No editor, no actions: nothing here writes.
-// Two layouts: a table from 700px up, a stacked list below (the 390px spec).
+// Sealed tab on /inventory (Daisy's sealed spec §1). Every number comes from
+// lib/sealedView.ts; this filters (client-side, the rows are already loaded)
+// and lays out. Writes go only through components/SealedEditor.tsx (server
+// actions in app/(app)/inventory/sealedActions.ts): "+ ADD SEALED" on the tab
+// row, a pencil per unit row (UNIT EDIT), per lot header (LOT EDIT) and one
+// per standalone unit (both sections). Two layouts: a table from 700px up, a
+// stacked list below (the 390px spec).
+
+type Open = (t: SealedEditTarget) => void;
+
+function Pencil({ label, testId, onClick }: { label: string; testId: string; onClick: () => void }) {
+  return (
+    <button type="button" className="se-pen" aria-label={label} title="Edit" data-testid={testId} onClick={onClick}>
+      <span>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M10.5 2.5l3 3L5.5 13.5H2.5v-3l8-8z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+      </span>
+    </button>
+  );
+}
+
+/** The lot's stored units (unsorted props), for the editor. */
+const lotUnits = (all: SealedViewUnit[], g: SealedGroup) =>
+  g.lot_id ? all.filter((u) => u.lot_id === g.lot_id).sort((a, b) => a.id - b.id) : g.rows.map(stripRow);
+const stripRow = (r: SealedRow): SealedViewUnit => {
+  const { index: _i, dim: _d, ...u } = r;
+  void _i;
+  void _d;
+  return u;
+};
 
 const unsigned = (c: number) => money(c, { signed: false });
 const gapCls = (c: number) => (c > 0 ? "text-pos" : c < 0 ? "text-neg" : "text-ink-muted");
@@ -34,12 +63,47 @@ const CATEGORIES: SealedFilters["category"][] = ["all", "business", "pc"];
 export default function SealedInventory({
   units,
   missingEst = false,
+  tabs,
+  locations = [],
 }: {
   units: SealedViewUnit[];
   /** ?est=missing: held units with no est_value only (the dashboard chip). */
   missingEst?: boolean;
+  /** The CARDS | SEALED control; "+ ADD SEALED" sits on its row. */
+  tabs?: React.ReactNode;
+  /** Location pick-list (inventory_locations + spots in use). */
+  locations?: readonly string[];
 }) {
   const router = useRouter();
+  const [editing, setEditing] = useState<SealedEditTarget | null>(null);
+  const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
+  const [flash, setFlash] = useState<{ ids: Set<number>; n: number }>({ ids: new Set(), n: 0 });
+  const [, startRefresh] = useTransition();
+  const suggestions = useMemo(() => productSuggestions(units), [units]);
+  const open: Open = setEditing;
+  const closeEditor = useCallback(() => setEditing(null), []);
+  const onDone = useCallback(
+    (r: SealedEditDone) => {
+      setEditing(null);
+      setToast((t) => ({ text: r.message, n: (t?.n ?? 0) + 1 }));
+      setFlash((f) => ({ ids: new Set(r.ids), n: f.n + 1 }));
+      startRefresh(() => router.refresh());
+    },
+    [router],
+  );
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+  // Pulse for 1s once the rows are on screen (new units arrive with the refresh).
+  useEffect(() => {
+    if (flash.ids.size === 0) return;
+    const shown = [...flash.ids].every((id) => units.some((u) => u.id === id));
+    const t = setTimeout(() => setFlash((f) => ({ ids: new Set(), n: f.n })), shown ? 1100 : 5000);
+    return () => clearTimeout(t);
+  }, [flash, units]);
+  const pulse = (id: number) => (flash.ids.has(id) ? " se-pulse" : "");
   const [filters, setFilters] = useState<SealedFilters>(NO_SEALED_FILTERS);
   // Collapse state per lot; unset = the group's default (open when <= 3 units).
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
@@ -60,8 +124,35 @@ export default function SealedInventory({
     if (missingEst) router.push(SEALED_HREF);
   };
 
+  const tabRow = (
+    <div className="it-row">
+      {tabs}
+      <button type="button" className="se-addbtn" data-testid="add-sealed-button" onClick={() => open({ mode: "add" })}>
+        + Add sealed
+      </button>
+    </div>
+  );
+  const chrome = (
+    <>
+      {editing && (
+        <SealedEditor
+          target={editing}
+          locations={locations}
+          suggestions={suggestions}
+          onClose={closeEditor}
+          onDone={onDone}
+        />
+      )}
+      <div className="se-toast" role="status" aria-live="polite">
+        {toast && <span key={toast.n}>{toast.text}</span>}
+      </div>
+    </>
+  );
+
   if (units.length === 0) {
     return (
+      <>
+      {tabRow}
       <section className="board bd">
         <div className="sl-empty">
           <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -72,10 +163,14 @@ export default function SealedInventory({
           <span>Sealed boxes and packs you track will show here.</span>
         </div>
       </section>
+      {chrome}
+      </>
     );
   }
 
   return (
+    <>
+    {tabRow}
     <section className="board bd" aria-label="Sealed products">
       {missingEst && (
         <p className="ban mb-3.5" role="note">
@@ -190,14 +285,17 @@ export default function SealedInventory({
                   <th className="r">Gap</th>
                   <th>Location</th>
                   <th className="r">Acquired</th>
+                  <th>
+                    <span className="sr-only">Edit</span>
+                  </th>
                 </tr>
               </thead>
               {groups.map((g) =>
                 g.kind === "lot" ? (
-                  <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} />
+                  <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} all={units} onEdit={open} pulse={pulse} />
                 ) : (
                   <tbody key={g.key}>
-                    <UnitTr u={g.rows[0]} single={g} />
+                    <UnitTr u={g.rows[0]} single={g} all={units} onEdit={open} pulse={pulse} />
                   </tbody>
                 ),
               )}
@@ -215,6 +313,9 @@ export default function SealedInventory({
                   onToggle={() => toggle(g)}
                   detail={detail}
                   onDetail={(id) => setDetail((d) => ({ ...d, [id]: !d[id] }))}
+                  all={units}
+                  onEdit={open}
+                  pulse={pulse}
                 />
               ) : (
                 <UnitCard
@@ -223,6 +324,9 @@ export default function SealedInventory({
                   single={g}
                   open={!!detail[g.rows[0].id]}
                   onDetail={() => setDetail((d) => ({ ...d, [g.rows[0].id]: !d[g.rows[0].id] }))}
+                  all={units}
+                  onEdit={open}
+                  pulse={pulse}
                 />
               ),
             )}
@@ -230,19 +334,28 @@ export default function SealedInventory({
         </>
       )}
     </section>
+    {chrome}
+    </>
   );
 }
 
 // ------------------------------------------------------------ desktop
-function LotBody({ g, open, onToggle }: { g: SealedGroup; open: boolean; onToggle: () => void }) {
+type EditProps = { all: SealedViewUnit[]; onEdit: Open; pulse: (id: number) => string };
+
+function LotBody({ g, open, onToggle, all, onEdit, pulse }: { g: SealedGroup; open: boolean; onToggle: () => void } & EditProps) {
   const id = useId();
   return (
     <>
       <tbody className={g.dim ? "sl-dim" : undefined}>
         <tr className="sl-gh">
-          <td colSpan={8}>
+          <td colSpan={9}>
             <div className="sl-ghi">
               <Chevron open={open} onClick={onToggle} controls={id} label={g.product_name} />
+              <Pencil
+                label={`Edit lot ${g.product_name}`}
+                testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
+                onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
+              />
               <div className="min-w-0">
                 <div className="sl-name">
                   {g.product_name} <span className="sl-x">× {g.count}</span>
@@ -256,16 +369,47 @@ function LotBody({ g, open, onToggle }: { g: SealedGroup; open: boolean; onToggl
       </tbody>
       <tbody id={id} hidden={!open}>
         {g.rows.map((u) => (
-          <UnitTr key={u.id} u={u} count={g.count} />
+          <UnitTr key={u.id} u={u} count={g.count} group={g} all={all} onEdit={onEdit} pulse={pulse} />
         ))}
       </tbody>
     </>
   );
 }
 
-function UnitTr({ u, count, single }: { u: SealedRow; count?: number; single?: SealedGroup }) {
+/** Unit row pencil: UNIT EDIT; a standalone unit's one pencil: the combined form. */
+function editUnit(u: SealedRow, g: SealedGroup, all: SealedViewUnit[], onEdit: Open, single: boolean) {
+  const units = lotUnits(all, g);
+  const unit = units.find((x) => x.id === u.id) ?? stripRow(u);
+  onEdit(single ? { mode: "combined", units, unit } : { mode: "unit", units, unit, index: u.index });
+}
+function unitPencil(u: SealedRow, g: SealedGroup, all: SealedViewUnit[], onEdit: Open, single: boolean) {
+  return single ? (
+    <Pencil
+      label={`Edit ${g.product_name}`}
+      testId={`lot-pencil-${g.lot_id ?? u.id}`}
+      onClick={() => editUnit(u, g, all, onEdit, true)}
+    />
+  ) : (
+    <Pencil
+      label={`Edit unit ${u.index} of ${g.count}, ${g.product_name}`}
+      testId={`unit-pencil-${u.id}`}
+      onClick={() => editUnit(u, g, all, onEdit, false)}
+    />
+  );
+}
+
+function UnitTr({
+  u,
+  count,
+  single,
+  group,
+  all,
+  onEdit,
+  pulse,
+}: { u: SealedRow; count?: number; single?: SealedGroup; group?: SealedGroup } & EditProps) {
+  const g = (single ?? group)!;
   return (
-    <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}`}>
+    <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`}>
       <td>
         {single ? (
           <div className="min-w-0">
@@ -298,6 +442,7 @@ function UnitTr({ u, count, single }: { u: SealedRow; count?: number; single?: S
       </td>
       <td className="mute">{u.location ?? "—"}</td>
       <td className="r mute sl-m">{u.acquired_on ?? "—"}</td>
+      <td className="se-pen-td">{unitPencil(u, g, all, onEdit, !!single)}</td>
     </tr>
   );
 }
@@ -309,17 +454,21 @@ function LotCard({
   onToggle,
   detail,
   onDetail,
+  all,
+  onEdit,
+  pulse,
 }: {
   g: SealedGroup;
   open: boolean;
   onToggle: () => void;
   detail: Record<number, boolean>;
   onDetail: (id: number) => void;
-}) {
+} & EditProps) {
   const id = useId();
   const m = g.money;
   return (
     <div className={`sl-mlot${g.dim ? " sl-dim" : ""}`}>
+      <div className="sl-mghw">
       <button type="button" className="sl-mgh" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <span className="sl-mgh1">
           <span className="sl-name">
@@ -336,12 +485,28 @@ function LotCard({
           </span>
         </span>
       </button>
+      <Pencil
+        label={`Edit lot ${g.product_name}`}
+        testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
+        onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
+      />
+      </div>
       <div id={id} hidden={!open}>
         <p className="sl-mlm">
           {g.subline && <>{g.subline} · </>}COST {unsigned(m.costCents)} · EST {m.estCents == null ? "—" : unsigned(m.estCents)}
         </p>
         {g.rows.map((u) => (
-          <UnitCard key={u.id} u={u} count={g.count} open={!!detail[u.id]} onDetail={() => onDetail(u.id)} />
+          <UnitCard
+            key={u.id}
+            u={u}
+            count={g.count}
+            group={g}
+            open={!!detail[u.id]}
+            onDetail={() => onDetail(u.id)}
+            all={all}
+            onEdit={onEdit}
+            pulse={pulse}
+          />
         ))}
       </div>
     </div>
@@ -352,18 +517,25 @@ function UnitCard({
   u,
   count,
   single,
+  group,
   open,
   onDetail,
+  all,
+  onEdit,
+  pulse,
 }: {
   u: SealedRow;
   count?: number;
   single?: SealedGroup;
+  group?: SealedGroup;
   open: boolean;
   onDetail: () => void;
-}) {
+} & EditProps) {
   const id = useId();
+  const g = (single ?? group)!;
   return (
-    <div className={`sl-mu${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}`}>
+    <div className={`sl-mu${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`}>
+      {unitPencil(u, g, all, onEdit, !!single)}
       {single && (
         <div className="sl-mun">
           <div className="sl-name">{single.product_name}</div>

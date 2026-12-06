@@ -129,11 +129,17 @@ export type SealedViewUnit = {
   notes: string | null;
   /** cents; the asking price when listed */
   list_price: number | null;
+  // For the edit form (lib/sealedEdit.ts); null when not listed / sold / opened.
+  list_channel: string | null;
+  listed_on: string | null;
+  sale_transaction_id: number | null;
+  exited_on: string | null;
+  opened_on: string | null;
 };
 
 /** Columns the Sealed tab selects. Never user_id / search_text. */
 export const SEALED_VIEW_COLUMNS =
-  "id, lot_id, product_name, year, manufacturer, sport, product_type, category, intent, status, acquisition_cost, acquired_on, est_value, est_value_source, est_valued_on, location, notes, list_price";
+  "id, lot_id, product_name, year, manufacturer, sport, product_type, category, intent, status, acquisition_cost, acquired_on, est_value, est_value_source, est_valued_on, location, notes, list_price, list_channel, listed_on, sale_transaction_id, exited_on, opened_on";
 
 /** Same rule as toCentsOrNull in lib/dashboard/load.ts. */
 export function centsOrNull(v: unknown): number | null {
@@ -161,6 +167,11 @@ export function normalizeSealedUnit(r: Record<string, unknown>): SealedViewUnit 
     location: s(r.location),
     notes: s(r.notes),
     list_price: centsOrNull(r.list_price),
+    list_channel: s(r.list_channel),
+    listed_on: s(r.listed_on),
+    sale_transaction_id: r.sale_transaction_id == null ? null : Number(r.sale_transaction_id),
+    exited_on: s(r.exited_on),
+    opened_on: s(r.opened_on),
   };
 }
 

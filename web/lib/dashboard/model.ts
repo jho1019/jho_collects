@@ -8,6 +8,7 @@ import {
   type Card,
   type Channel,
   type SaleProfit,
+  type SoldSealedUnit,
   type Txn,
   inSpan,
   isTableFee,
@@ -145,11 +146,19 @@ function flipOf(s: SaleProfit): Flip {
   };
 }
 
-/** Single card, known cost, made money. Largest profit wins; earliest on a tie. */
+/**
+ * Single card, known cost, made money. Largest profit wins; earliest on a tie.
+ * A sale with any sealed unit linked is never a flip: sealed-only has no card
+ * title, and card + sealed would show the card's cost against the whole sale.
+ */
+export function isFlipCandidate(s: SaleProfit): boolean {
+  return s.cards.length === 1 && s.sealed.length === 0 && !s.missingCost && s.profit > 0;
+}
+
 function bestFlip(sales: SaleProfit[]): Flip | null {
   let best: SaleProfit | null = null;
   for (const s of sales) {
-    if (s.cards.length !== 1 || s.missingCost || s.profit <= 0) continue;
+    if (!isFlipCandidate(s)) continue;
     if (!best || s.profit > best.profit) best = s;
   }
   return best ? flipOf(best) : null;
@@ -163,12 +172,14 @@ function cumulativeBy(values: number[]): number[] {
 export function buildScoreboard(input: {
   txns: Txn[];
   cards: Card[];
+  /** Sold sealed units; their cost is part of their sale's COGS. */
+  sealed?: SoldSealedUnit[];
   inventory: InventorySummary | null;
   today: string;
   range: RangeKey;
 }): Scoreboard {
   const { txns, cards, inventory, today, range } = input;
-  const sales = saleProfits(txns, cards);
+  const sales = saleProfits(txns, cards, input.sealed ?? []);
   const events = profitEvents(txns, sales);
   const saleDays = sales.map((s) => s.day).sort();
   const firstSaleDay = saleDays[0] ?? null;

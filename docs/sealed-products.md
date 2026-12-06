@@ -105,13 +105,17 @@ not TRUNCATE (RLS does not check it).
 
 ## Profit and dashboard: integration points, not wired
 
-- **Sale profit.** A sealed sale is a normal sale row, so `net_cash` and every
-  cash figure already include it. `sale_profit` (026, unapplied) and
-  `web/lib/dashboard/profit.ts` subtract only `cards.acquisition_cost` linked
-  by `sale_transaction_id`. They should also sum
-  `sealed_products.acquisition_cost` linked the same way. Until then a sealed
-  sale has no linked cost, shows as `missing_cost`, and its profit is
-  overstated.
+- **Sale profit.** Wired in the app (TS only). A sealed sale is a normal
+  sale row, so `net_cash` and every cash figure already include it.
+  `web/lib/dashboard/profit.ts` `saleProfits()` now subtracts the
+  `acquisition_cost` of sold, non-pc `sealed_products` linked by
+  `sale_transaction_id`, exactly like a linked card's cost (null cost counts
+  0 and flags missing cost). A sealed-only sale's category is `sealed`
+  (Sports side). It is never a "best flip". The dashboard loads sold units in
+  `loadSoldSealed()` (`web/lib/dashboard/load.ts`), failure-tolerant: an
+  unreadable table counts as no sealed. **The unapplied 026 `sale_profit`
+  view is still card-only** and must gain the same sealed join (and so depend
+  on 028) before 026 is ever applied.
 - **On-hand value.** View `sealed_inventory` (security invoker, own rows) is
   on-hand business stock: `status in ('held', 'listed')` and not pc. Columns:
   `units_on_hand`, `units_held`, `units_listed`, `units_without_cost`,
@@ -130,15 +134,64 @@ not TRUNCATE (RLS does not check it).
   gap over units with both an est and a cost). The
   SEALED · HELD board below it breaks it down (`web/lib/dashboard/sealedBoard.ts`).
 
-## UI needed (not built)
+## Write path
 
-- Add / edit form: product name, year, manufacturer, sport, product type, how
-  many to add, unit or total cost, acquired date, category, intent, location,
-  estimated value.
-- ~~A Sealed tab on Inventory, grouped by lot~~: built read-only
-  (`/inventory?view=sealed`, TE-19).
-- Sell (one unit, or N from a lot) and Open actions.
-- ~~Sealed totals on the dashboard~~: built (TE-19).
+`web/lib/sealedEdit.ts` (pure validation, shared with the form),
+`web/lib/sealedWrites.ts` (data layer over a SupabaseClient) and
+`web/app/(app)/inventory/sealedActions.ts` (server actions, user session
+only). Create inserts one row per unit under one new `lot_id` in a single
+insert; a lot entered as sold is inserted held and then sold by ONE
+`sell_sealed_lot` call (one sale row, qty N, amount = N × per-unit price in
+exact cents), with the inserted rows deleted if the sale fails. Unit edits
+use `sell_sealed_product` / `open_sealed_product` for sold / opened; sold
+and opened are final. Lot edits update every unit in one statement and can
+add units. `sellSealedLot` sells N on-hand units of a lot as one sale.
+Deletes remove sealed rows only; see DECISIONS.md "Deleting a sold sealed
+unit leaves its sale in the ledger".
+
+Local end-to-end check (local stack only; refuses any other host), from
+`web/`: `npx tsx --conditions=react-server scripts/sealed-edit-local-e2e.ts`.
+
+## Editing
+
+The Sealed tab (`/inventory?view=sealed`) edits through one drawer,
+`web/components/SealedEditor.tsx` (Daisy's sealed forms spec, Dec 5 2026): a
+480px right drawer from 700px up, a 92vh bottom sheet below. Form state and
+"what to send" are `web/lib/sealedForm.ts`; every rule is `sealedEdit.ts`,
+run on blur and on Save in the browser and again by the server action. Edits
+send only the fields that changed.
+
+| Entry | Form | Writes |
+|---|---|---|
+| "+ ADD SEALED" (tab row) | ADD | `createSealed`: N rows under one new `lot_id` (qty 1–24), cost per unit on each, est stamped `manual` / today if typed. Entered sold: one `sell_sealed_lot` sale row for qty × price. |
+| Group header pencil | LOT EDIT | `updateSealedLotAction`: product fields, cost per unit, purchase date, location on every unit (sold ones too: cost feeds profit). Qty only goes up; each +1 inserts a held unit copying the lot. |
+| Unit row pencil | UNIT EDIT | `updateSealedUnitAction`: est, intent, location, notes, status of one unit. "Edit lot ›" swaps to LOT EDIT in place. |
+| Standalone (lot of 1) pencil | Both sections | Lot part first, then the unit part. A unit with no `lot_id` shows its product fields read-only. |
+
+Est value: typing a value different from the stored one makes it manual
+(violet M, "Manual · today"). A stored non-manual estimate shows as
+its source label and date ("eBay sold $520.00 · Dec 2"; raw tokens are never
+shown) with a "Reset to eBay sold" link that puts the stored value back, which
+then isn't sent, so its source stays. No link when the stored source is manual.
+
+Status transitions: held ⇄ listed; held / listed → sold (needs a price;
+"Sold on" channel is required, no default; written by `sell_sealed_product`) or →
+opened (`open_sealed_product`, opened today). Listed → held clears list
+price, date and channel. Sold and opened are final: UNIT EDIT shows them as
+read-only text with the date. PC units can't be listed or sold and have no
+intent.
+
+Delete (edit forms only, bottom of the drawer, inline confirm): "Delete
+unit" removes that row; "Delete lot (N units)" removes every unit of the lot.
+The last unit gone is the lot gone (a lot is only a shared `lot_id`).
+Deleting a sold unit never deletes its sale: the ledger row stays (cash
+moved) and reads as missing cost in profit. The confirm says so.
+
+## UI still needed
+
+- Sell N from a lot as one sale (`sellSealedLotAction` exists; no button).
+- ~~Add / edit form~~: built (above). ~~Sealed tab~~ and ~~dashboard totals~~:
+  built (TE-19).
 
 ## Apply order
 

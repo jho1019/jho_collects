@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { addDays, mondayOf, todayPT } from "../dates";
 import { bare, barScale, fmtAxis, money, moneyAria, niceScale, tone } from "../format";
 import { DELTA_CAP, SMALL_PRIOR_CENTS, goalValue, informativeDelta } from "../kpi";
-import { buildScoreboard } from "../model";
+import { buildScoreboard, isFlipCandidate } from "../model";
 import {
   type Card,
+  type SoldSealedUnit,
   type Txn,
   channelOf,
   isTableFee,
@@ -15,7 +16,7 @@ import {
   sideOf,
 } from "../profit";
 import { bucketSpans, parseRange, priorWindow, rangeWindow } from "../range";
-import { normalizeCard, normalizeTxn, toCents } from "../load";
+import { loadSoldSealed, normalizeCard, normalizeSoldSealed, normalizeTxn, toCents } from "../load";
 
 // ------------------------------------------------------------- fixtures
 let nextId = 1;
@@ -522,5 +523,119 @@ describe("barScale", () => {
     expect(barScale(0, 540)).toEqual(niceScale(0, 540 * 1.22, 3));
     expect(barScale(-900, 100)).toEqual(niceScale(-900, 122, 3));
     expect(barScale(0, 0).ticks).toContain(0);
+  });
+});
+
+// ------------------------------------------------------------- sealed profit
+describe("sale profit includes sold sealed units", () => {
+  const sealedUnit = (p: Partial<SoldSealedUnit>): SoldSealedUnit => ({
+    id: nextId++,
+    product_name: "2025 Prizm Basketball Hobby",
+    status: "sold",
+    category: "business",
+    acquisition_cost: null,
+    sale_transaction_id: null,
+    ...p,
+  });
+
+  it("a $100 net sealed sale with cost 64.99 is 35.01 profit, not missing cost", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 10000 });
+    const [p] = saleProfits([sale], [], [sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 6499 })]);
+    expect(p).toMatchObject({ revenue: 10000, cogs: 6499, profit: 3501, missingCost: false, category: "sealed" });
+    expect(p.sealed).toHaveLength(1);
+    expect(p.cards).toHaveLength(0);
+  });
+
+  it("a 2-unit lot sale subtracts both costs", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 20000 });
+    const units = [6499, 6499].map((c) => sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: c }));
+    expect(saleProfits([sale], [], units)[0]).toMatchObject({ cogs: 12998, profit: 7002, missingCost: false });
+  });
+
+  it("a mixed card + sealed sale subtracts both; never a best flip", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 15000 });
+    const c = card({ status: "sold", sale_transaction_id: sale.id, acquisition_cost: 2000 });
+    const u = sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 6499 });
+    const [p] = saleProfits([sale], [c], [u]);
+    expect(p).toMatchObject({ cogs: 8499, profit: 6501, missingCost: false, category: "business" });
+    expect(isFlipCandidate(p)).toBe(false);
+  });
+
+  it("a null sealed cost counts 0 and sets missingCost", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 10000 });
+    const units = [sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 6499 }), sealedUnit({ sale_transaction_id: sale.id })];
+    expect(saleProfits([sale], [], units)[0]).toMatchObject({ cogs: 6499, profit: 3501, missingCost: true });
+  });
+
+  it("an unlinked sale is unchanged (missing cost, full net_cash)", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 10000 });
+    const other = sealedUnit({ sale_transaction_id: sale.id + 999, acquisition_cost: 5000 });
+    expect(saleProfits([sale], [], [other])[0]).toMatchObject({ cogs: 0, profit: 10000, missingCost: true, category: null });
+    expect(saleProfits([sale], [])[0]).toMatchObject({ cogs: 0, profit: 10000, missingCost: true, sealed: [] });
+  });
+
+  it("pc, opened and held sealed units never count", () => {
+    const sale = txn({ type: "sale", occurred_on: "2026-11-02", net_cash: 10000 });
+    const units = [
+      sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 1000, category: "pc" }),
+      sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 1000, status: "opened" }),
+      sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 1000, status: "held" }),
+      sealedUnit({ sale_transaction_id: sale.id, acquisition_cost: 1000, status: "listed" }),
+    ];
+    expect(saleProfits([sale], [], units)[0]).toMatchObject({ cogs: 0, profit: 10000, missingCost: true, sealed: [] });
+  });
+
+  it("buildScoreboard: sealed-only sale corrects profit and is never the best flip", () => {
+    const today = "2026-11-22";
+    const sealedSale = txn({ type: "sale", occurred_on: "2026-11-10", net_cash: 10000 });
+    const cardSale = txn({ type: "sale", occurred_on: "2026-11-11", net_cash: 3000 });
+    const c = card({ status: "sold", sale_transaction_id: cardSale.id, acquisition_cost: 1000, title: "Wemby" });
+    const u = sealedUnit({ sale_transaction_id: sealedSale.id, acquisition_cost: 6499 });
+    const m = buildScoreboard({ txns: [sealedSale, cardSale], cards: [c], sealed: [u], inventory: null, today, range: "30d" });
+    expect(m.hero.allTime).toBe(3501 + 2000);
+    expect(m.hero.missingCount).toBe(0);
+    expect(m.flip?.title).toBe("Wemby");
+    expect(m.bestFlipAllTime?.profit).toBe(2000);
+    expect(m.vs.sports.profit).toBe(5501);
+    expect(m.pitch.cardCosts).toBe(7499);
+    // Sealed alone: no flip at all, and nothing crashes on cards[0].
+    const only = buildScoreboard({ txns: [sealedSale], cards: [], sealed: [u], inventory: null, today, range: "30d" });
+    expect(only.flip).toBeNull();
+    expect(only.bestFlipAllTime).toBeNull();
+    // Without the sealed rows (old behaviour) the same sale reads missing cost.
+    const old = buildScoreboard({ txns: [sealedSale], cards: [], inventory: null, today, range: "30d" });
+    expect(old.hero.allTime).toBe(10000);
+    expect(old.hero.missingCount).toBe(1);
+  });
+
+  it("normalizeSoldSealed converts money to cents and keeps null cost null", () => {
+    expect(
+      normalizeSoldSealed({ id: "4", product_name: "X", status: "sold", category: "business", acquisition_cost: "64.99", sale_transaction_id: "12" }),
+    ).toEqual({ id: 4, product_name: "X", status: "sold", category: "business", acquisition_cost: 6499, sale_transaction_id: 12 });
+    expect(
+      normalizeSoldSealed({ id: 4, product_name: null, status: "sold", category: "pc", acquisition_cost: null, sale_transaction_id: null })
+        .acquisition_cost,
+    ).toBeNull();
+  });
+
+  it("loadSoldSealed treats an unreadable table as zero sealed", async () => {
+    const broken = {
+      from: () => ({
+        select: () => ({
+          in: () => ({
+            order: () => ({ range: async () => ({ data: null, error: { message: "relation does not exist" } }) }),
+          }),
+        }),
+      }),
+    } as unknown as Parameters<typeof loadSoldSealed>[0];
+    const orig = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...a: unknown[]) => void logged.push(a);
+    try {
+      expect(await loadSoldSealed(broken)).toEqual([]);
+    } finally {
+      console.error = orig;
+    }
+    expect(logged[0][1]).toBe("sealed_products: relation does not exist");
   });
 });

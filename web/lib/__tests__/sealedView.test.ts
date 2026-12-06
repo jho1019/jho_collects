@@ -38,6 +38,11 @@ const unit = (o: Partial<SealedViewUnit> = {}): SealedViewUnit => ({
   location: null,
   notes: null,
   list_price: null,
+  list_channel: null,
+  listed_on: null,
+  sale_transaction_id: null,
+  exited_on: null,
+  opened_on: null,
   ...o,
 });
 
