@@ -1,0 +1,192 @@
+/*
+ * /inventory CARDS | SEALED tabs and the read-only Sealed tab (Daisy's
+ * sealed spec §1). Prefixed `it-` / `sl-` so nothing leaks into other routes.
+ * Tokens only: --color-sealed is the violet (#b892ff dark, #6c3fd1 light).
+ * Unlayered on purpose only where it must beat .tb / .seg primitives.
+ */
+
+/* ---------------------------------------------------------- tab control */
+.it {
+  display: inline-flex; align-self: start; justify-self: start;
+  border: 1px solid var(--color-line); border-radius: 3px; background: var(--color-cell);
+  margin-top: -8px;
+}
+.it > a {
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px;
+  font-family: var(--font-display); font-variation-settings: "opsz" 18;
+  font-weight: 700; font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--color-ink-muted); border-right: 1px solid var(--color-line);
+  border-bottom: 2px solid transparent;
+}
+.it > a:last-child { border-right: 0; }
+.it > a:hover { color: var(--color-ink); }
+.it > a.on { background: var(--color-board); color: var(--color-ink); border-bottom-color: var(--color-sealed); }
+.it-n { font: 600 12px var(--font-mono); letter-spacing: 0; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.it > a.on .it-n { color: var(--color-sealed); }
+
+/* --------------------------------------------------------- filter rail */
+.sl-rail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sl-rail select.field { height: 28px; }
+.sl-clear {
+  font: 600 12px var(--font-mono); color: var(--color-blue); background: none; border: 0;
+  padding: 6px 2px; min-height: 32px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+
+/* ------------------------------------------------------- summary strip */
+.sl-sum {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 14px;
+  border: 1px solid var(--color-line); border-radius: 4px; background: var(--color-cell);
+  font: 500 13px var(--font-mono); font-variant-numeric: tabular-nums;
+}
+.sl-sum > div { padding: 8px 12px; border-right: 1px solid var(--color-line); min-width: 0; }
+.sl-sum > div:last-child { border-right: 0; }
+.sl-sum small {
+  display: block; font: 600 10px var(--font-mono); letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--color-ink-muted);
+}
+.sl-sum b { font: 600 13px var(--font-mono); white-space: nowrap; }
+.sl-cap { margin: 6px 0 12px; font-size: 11px; color: var(--color-ink-muted); }
+
+/* ------------------------------------------------------------ table */
+table.sl-tb td { height: 48px; }
+.sl-tb .sl-m, .sl-m { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sl-tb tr.sl-gh td {
+  height: 44px; padding: 0 10px 0 0; background: var(--color-board);
+  border-top: 1px solid rgb(255 255 255 / 0.08); border-bottom: 1px solid var(--color-grid);
+}
+.sl-ghi { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sl-name {
+  font-family: var(--font-display); font-variation-settings: "opsz" 72;
+  font-weight: 800; font-size: 18px; line-height: 1.15; letter-spacing: 0.03em; text-transform: uppercase;
+  color: var(--color-ink); overflow-wrap: anywhere;
+}
+/* Desktop table only (standalone row + lot header): cap long names so they
+   don't crowd STATUS at 1280. Mobile cards (.sl-mgh1 / .sl-mun) are untouched. */
+.sl-tb .sl-name { max-width: 300px; padding-right: 16px; }
+.sl-x { font: 600 13px var(--font-mono); letter-spacing: 0; color: var(--color-sealed); white-space: nowrap; }
+.sl-sub {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
+  font-size: 11.5px; color: var(--color-ink-muted);
+}
+.sl-sub .tg { margin-left: 0; }
+.tg.sl-type { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; border-color: currentColor; }
+.tg.sl-pc { color: var(--color-pos); border-color: var(--color-pos); }
+.sl-lotm {
+  margin-left: auto; display: flex; gap: 18px; white-space: nowrap;
+  font: 500 13px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-ink);
+}
+.sl-lotm small {
+  font: 600 10px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-ink-muted);
+}
+.sl-tb tr.sl-u > td:first-child { box-shadow: inset 2px 0 0 var(--color-sealed); padding-left: 16px; }
+.sl-tb tr.sl-u.sl-single > td:first-child { padding-left: 12px; }
+.sl-tb tr.sl-u:not(.sl-single) > td:first-child { padding-left: 26px; }
+.sl-idx { display: inline-flex; align-items: center; gap: 2px; font: 600 12.5px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sl-dim { opacity: 0.55; }
+tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
+
+/* chevron: 44px hit */
+.sl-chevbtn {
+  flex: none; width: 44px; height: 44px; display: inline-grid; place-items: center;
+  background: none; border: 0; color: var(--color-ink-muted); cursor: pointer;
+}
+.sl-chevbtn:hover { color: var(--color-ink); }
+.sl-chev { display: inline-block; transition: transform 0.15s; }
+.sl-chev.sl-shut { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .sl-chev { transition: none; } }
+
+/* ------------------------------------------------------- status / intent */
+.sl-st {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  font: 600 11px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  border: 1px solid currentColor; border-radius: 2px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.sl-st-held { color: var(--color-ink-muted); }
+.sl-st-listed { background: var(--color-blue); border-color: var(--color-blue); color: #fff; }
+.sl-st-sold { color: var(--color-pos); }
+.sl-st-opened { color: var(--color-ink-muted); border-color: transparent; text-decoration: line-through; }
+.sl-in {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-ink);
+}
+.sl-in i { width: 7px; height: 7px; border-radius: 50%; }
+.sl-in-hold i { background: var(--color-amber); }
+.sl-in-sell i { background: var(--color-blue); }
+
+/* ---------------------------------------------------------------- est */
+.sl-noest {
+  display: inline-block; font: 600 10.5px var(--font-mono); color: var(--color-amber);
+  border: 1px dashed var(--color-amber); border-radius: 2px; padding: 0 6px; white-space: nowrap;
+}
+.sl-man { font: 700 9px var(--font-mono); color: var(--color-sealed); margin-left: 1px; top: -0.6em; }
+
+/* tooltip: hover / focus / tap */
+.sl-tipw { position: relative; display: inline-flex; vertical-align: middle; }
+.sl-tipb {
+  position: relative; display: inline-grid; place-items: center; min-width: 16px; min-height: 16px;
+  background: none; border: 0; padding: 0 2px; color: var(--color-ink-muted); cursor: help;
+}
+.sl-tipb::before { content: ""; position: absolute; inset: -14px -10px; }
+.sl-tipb:hover { color: var(--color-ink); }
+.sl-tip {
+  display: none; position: absolute; z-index: 20; bottom: calc(100% + 6px); right: -6px;
+  padding: 5px 8px; white-space: nowrap; font: 500 11.5px var(--font-mono); text-transform: none; letter-spacing: 0;
+}
+.sl-tip-w { white-space: normal; width: max-content; max-width: 260px; left: -6px; right: auto; }
+.sl-tipw:hover .sl-tip, .sl-tipw:focus-within .sl-tip, .sl-tipw.sl-open .sl-tip { display: block; }
+
+/* -------------------------------------------------------------- empty */
+.sl-empty {
+  display: grid; justify-items: center; gap: 8px; padding: 36px 12px; text-align: center;
+}
+.sl-empty b {
+  font-family: var(--font-display); font-variation-settings: "opsz" 72;
+  font-weight: 800; font-size: 20px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink);
+}
+.sl-empty span { font: 500 12px var(--font-mono); color: var(--color-ink-muted); }
+.sl-none {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px;
+  padding: 28px 12px; font-size: 12.5px; color: var(--color-ink-muted);
+}
+
+/* ------------------------------------------------------ 390px layouts */
+.sl-list { display: grid; gap: 10px; }
+.sl-mlot { border: 1px solid var(--color-line); border-radius: 4px; overflow: hidden; }
+.sl-mgh {
+  display: grid; gap: 4px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left;
+  background: var(--color-board); border: 0; border-top: 1px solid rgb(255 255 255 / 0.08); color: inherit; cursor: pointer;
+}
+.sl-mgh1 { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.sl-mgh2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; }
+.sl-mgh2 .tg { margin-left: 0; }
+.sl-mlm { padding: 6px 12px; font: 500 12px var(--font-mono); color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.sl-mu {
+  display: grid; gap: 6px; padding: 10px 12px 0 16px; background: var(--color-cell);
+  box-shadow: inset 2px 0 0 var(--color-sealed); border-top: 1px solid var(--color-grid);
+}
+.sl-mlot .sl-mu { margin-left: 16px; }
+.sl-mu.sl-single { border: 1px solid var(--color-line); border-radius: 4px; }
+.sl-mu1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sl-mu1 .tg { margin-left: 0; }
+.sl-mu2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
+.sl-lbl { font: 600 10px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-ink-muted); }
+.sl-more {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px;
+  background: none; border: 0; border-top: 1px dotted var(--color-line); padding: 0;
+  font: 600 11px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-ink-muted); cursor: pointer;
+}
+.sl-det { display: grid; gap: 4px; padding-bottom: 10px; font-size: 12px; }
+.sl-det[hidden] { display: none; }
+.sl-det > div { display: flex; gap: 10px; }
+.sl-det dt { min-width: 72px; font: 600 10px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-ink-muted); padding-top: 2px; }
+.sl-det dd { margin: 0; color: var(--color-ink); min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 699.98px) {
+  .it { display: flex; align-self: stretch; margin-top: -4px; }
+  .it > a { flex: 1; justify-content: center; }
+  .sl-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sl-sum > div { border-bottom: 1px solid var(--color-line); }
+  .sl-sum > div:nth-child(2n) { border-right: 0; }
+  .sl-sum > div:nth-child(n + 3) { border-bottom: 0; }
+}
