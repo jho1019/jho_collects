@@ -992,3 +992,34 @@ no linked cost, so profit shows it as "missing cost" with $0 COGS. The
 delete returns `hadSold` so the UI can warn before the user confirms. To
 remove a sale that never happened, correct the ledger row itself through the
 normal entry path.
+
+## Sealed photos are keyed by product, owner upload beats stock
+
+`schema/034_sealed_images.sql`. A photo belongs to the **product**
+(`sealed_products.product_key = sealed_product_key(product_name)`: trimmed,
+whitespace collapsed, lower-cased), not to a lot or a unit. A lot is one
+product; the same box bought in two lots should share one photo; prod has
+legacy rows with `lot_id` null, so `lot_id` cannot be the key; and copying a
+photo per unit costs storage and drifts. `web/lib/sealed-images/key.ts` must
+stay identical to the SQL function.
+
+`sealed_images` holds at most one `upload` (the owner's photo) and one
+`stock` (pre-sourced official/retailer shot) per product. The upload always
+wins. Stock shows unless the lot hides it: `hide_stock_image` is a per-unit
+column the lot editor writes to every unit, and a lot is hidden iff every
+unit has it, so no new lot table is needed. Hiding never hides an upload.
+
+A rename re-keys the photos in an `AFTER UPDATE OF product_name` row
+trigger, only once no unit is left on the old key; AFTER ROW triggers run
+after the whole statement, so a lot rename is safe. On a collision the
+existing photo at the new key wins and the moved row is deleted, leaving its
+objects as orphans (cheap; a sweep can come later). Deleting the last unit
+removes the owner upload in the data layer (best effort); stock rows stay
+because they are catalog, not the owner's data.
+
+The byte helpers in `web/lib/sealed-images/` (magic-byte sniffing, sharp
+pipeline, HEIC via heic-decode, route plumbing) **duplicate PR #55's
+`web/lib/card-images/`** so this branch does not depend on #55 merging.
+Unify them after #55 merges. The migration is 034 because 033 is reserved
+for #55; 034 needs only 028.
+

@@ -187,9 +187,63 @@ The last unit gone is the lot gone (a lot is only a shared `lot_id`).
 Deleting a sold unit never deletes its sale: the ledger row stays (cash
 moved) and reads as missing cost in profit. The confirm says so.
 
+## Photos
+
+One photo per **product**, shared by every unit and every lot of it
+(`schema/034_sealed_images.sql`, not applied in prod; see DECISIONS.md
+"Sealed photos are keyed by product"). Phase 1 is data, storage and server
+only; the Sealed tab does not render them yet.
+
+- **Key.** `sealed_products.product_key` is generated:
+  `sealed_product_key(product_name)` = btrim, collapse whitespace runs to one
+  space, lower-case. `web/lib/sealed-images/key.ts` mirrors it;
+  `scripts/sealed-images-verify.ts` checks parity against the database.
+- **Rows.** `sealed_images`, one per `(user_id, product_key, source)`.
+  `source = 'upload'` is the owner's photo; `'stock'` is a pre-sourced
+  official/retailer shot (`source_url` says where from). Paths must sit under
+  `<user_id>/sealed/` and never in `incoming/`. Owner-only RLS.
+- **Precedence.** Owner upload, always. Else stock, unless the lot hides
+  stock. Else none. `lib/sealed-images/precedence.ts`; the view
+  `sealed_display_images` gives the product-level winner without the per-lot
+  hide flag.
+- **Hide stock.** `sealed_products.hide_stock_image`, written to every unit
+  by the lot editor (`updateSealedLotAction` with `hide_stock_image`);
+  `add_units` copies it. A lot hides stock iff every unit has it. It never
+  hides an owner upload.
+- **Rename.** Renaming a product moves its photos to the new key once no
+  unit is left on the old key (trigger `sealed_products_rekey_images`). If
+  the new key already has a photo of that source, the existing one wins and
+  the moved one's row is deleted; its objects stay as orphans.
+- **Delete.** Deleting the last unit of a product removes its owner upload
+  (row + objects) in `deleteSealedUnit` / `deleteSealedLot`. Best effort: a
+  storage failure never fails the delete. Stock rows stay (catalog).
+- **Storage.** Private bucket `sealed-images` (15 MiB, jpeg/png/webp/heic/heif,
+  owner-folder policies). `<uid>/sealed/incoming/<uuid>` is the raw browser
+  upload, deleted by finalize. `<uid>/sealed/<source>/<uuid>.webp` is the
+  main image (long edge ≤ 600 px, WebP q80, never upscaled) and
+  `<uuid>_t.webp` the 96 px thumb. EXIF orientation is baked in and all
+  metadata stripped; HEIC goes through heic-decode. Files are tens of KB.
+- **Routes** (session client, JSON only, 401 without a user):
+  `POST /api/sealed-images/sign {}` → `{path, token, signedUrl}`;
+  `POST /api/sealed-images/finalize {incomingPath, productName|productKey}`
+  stores the owner upload (replacing the old one) and returns the resolved
+  image; `POST /api/sealed-images/remove {productKey}` deletes the owner
+  upload. None of them touch a stock row.
+- **Reads.** `loadDisplayImages(client, units)` → per Sealed-tab group
+  (`lot_id`, else `unit-{id}`), one `sealed_images` read and one
+  `createSignedUrls` call, 1 h URLs.
+- **Stock seed (local only).** `npx tsx scripts/sealed-images-seed.ts
+  [manifest]` (default `/workspace/sealed-photos/manifest.json`). Refuses any
+  non-localhost Supabase URL and reads only `web/.env.local`, never the shell
+  environment. Re-running replaces the same rows. Check with
+  `npx tsx scripts/sealed-images-verify.ts`; SQL-level checks (rolled back) in
+  `node scripts/sealed-images-sql-check.mjs`.
+
 ## UI still needed
 
 - Sell N from a lot as one sale (`sellSealedLotAction` exists; no button).
+- Sealed photos: show the thumb per group, upload / remove, hide-stock
+  toggle in the lot editor (phase 2; the server side exists).
 - ~~Add / edit form~~: built (above). ~~Sealed tab~~ and ~~dashboard totals~~:
   built (TE-19).
 

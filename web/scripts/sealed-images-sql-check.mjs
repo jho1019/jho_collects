@@ -8,7 +8,7 @@
 // the rename re-key trigger, the view, and RLS isolation (table + storage).
 // No row is left behind. Prints PASS/FAIL lines; exits 1 on any FAIL.
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,15 +116,17 @@ ${check("hide flag writes to every unit of the lot", `(select bool_and(hide_stoc
 ${as(B)}
 ${check("RLS: B sees no A sealed_images", `(select count(*) from sealed_images) = 0`)}
 ${check("RLS: B sees no A display rows", `(select count(*) from sealed_display_images) = 0`)}
-${raises("RLS: B cannot put a row for A", `${put("check box alpha prime", "upload", "x9", ", null, null, '${A}'")}`)}
-${check("RLS: B delete of A rows touches nothing", `(with d as (delete from sealed_images where product_key like 'check box%' returning 1) select count(*) from d) = 0`)}
+${raises("RLS: B cannot put a row for A", `${put("check box alpha prime", "upload", "x9", `, null, null, '${A}'`)}`)}
+delete from sealed_images where product_key like 'check box%';
+update sealed_images set width = 1 where product_key like 'check box%';
+-- (A's rows are re-counted below, as A: still 5, unchanged)
 ${raises("storage: B cannot write into A's folder", `insert into storage.objects (bucket_id, name) values ('sealed-images', '${A}/sealed/incoming/x')`)}
 insert into storage.objects (bucket_id, name) values ('sealed-images', '${B}/sealed/incoming/ok');
 ${check("storage: B can write its own folder", `exists (select 1 from storage.objects where name = '${B}/sealed/incoming/ok')`)}
 
 ${as(A)}
 ${check("storage: A cannot see B's object", `not exists (select 1 from storage.objects where name = '${B}/sealed/incoming/ok')`)}
-${check("RLS: A still has its rows", `(select count(*) from sealed_images where product_key like 'check box%') = 5`)}
+${check("RLS: A still has its rows after B's delete/update", `(select count(*) from sealed_images where product_key like 'check box%') = 5 and not exists (select 1 from sealed_images where product_key like 'check box%' and width = 1)`)}
 
 ${asPostgres}
 ${check("bucket: private, 15 MiB, image types", `(select not public and file_size_limit = 15728640 and allowed_mime_types @> array['image/heic','image/webp'] from storage.buckets where id = 'sealed-images')`)}
@@ -133,18 +135,15 @@ rollback;
 ${check("rollback left no rows", `not exists (select 1 from sealed_images where product_key like 'check box%') and not exists (select 1 from auth.users where id in ('${A}', '${B}'))`)}
 `;
 
-let out;
-try {
-  out = execFileSync("docker", ["exec", "-i", CONTAINER, "psql", "-U", "postgres", "-X", "-q", "-v", "ON_ERROR_STOP=1"], {
-    input: sql,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-} catch (e) {
-  const err = /** @type {{ stderr?: string, stdout?: string }} */ (e);
-  const lines = String(err.stderr ?? "").split("\n").filter((l) => /PASS|FAIL|ERROR/.test(l));
-  for (const l of lines) console.log(l.replace(/^.*?(PASS|FAIL|ERROR)/, "$1"));
-  console.log("FAIL: psql aborted (transaction rolled back)");
-  process.exit(1);
-}
-void out;
+const r = spawnSync("docker", ["exec", "-i", CONTAINER, "psql", "-U", "postgres", "-X", "-q", "-v", "ON_ERROR_STOP=1"], {
+  input: sql,
+  encoding: "utf8",
+});
+// RAISE NOTICE goes to stderr; keep only our PASS/FAIL lines and errors.
+const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").filter((l) => /PASS|FAIL|ERROR/.test(l));
+for (const l of lines) console.log(l.replace(/^.*?(PASS|FAIL|ERROR)/, "$1"));
+const failed = r.status !== 0 || lines.some((l) => /FAIL|ERROR/.test(l));
+if (r.status !== 0) console.log("FAIL: psql aborted (transaction rolled back)");
+const passes = lines.filter((l) => /PASS/.test(l)).length;
+console.log(failed ? `\nFAILED (${passes} passed)` : `\nALL PASS (${passes})`);
+process.exit(failed ? 1 : 0);
