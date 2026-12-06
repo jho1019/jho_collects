@@ -1,6 +1,15 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { inventoryGroup, parseGroup, type InventoryGroup } from "@/lib/inventoryGroups";
+import { inventoryGroup, isOnHand, parseGroup, type InventoryGroup } from "@/lib/inventoryGroups";
+import {
+  SEALED_VIEW_COLUMNS,
+  isSealedHeld,
+  normalizeSealedUnit,
+  parseInventoryView,
+} from "@/lib/sealedView";
+import InventoryTabs from "@/components/InventoryTabs";
+import SealedInventory from "@/components/SealedInventory";
+import "./sealed.css";
 import { CARD_COLUMNS, locationOptions } from "@/lib/cardEdit";
 import CardInventory, {
   type Card,
@@ -18,6 +27,11 @@ export const dynamic = "force-dynamic";
 // the same predicate as the board (lib/inventoryGroups.ts); price=missing is
 // "no est_value" and combines with group. Anything else in group is ignored.
 // ?cost=missing (sold-only) wins over them, so its view stays identical.
+//
+// ?view=sealed is the read-only Sealed tab (Daisy's sealed spec §1): it
+// reads sealed_products (SELECT only, RLS) and ignores the card params.
+// ?view=sealed&est=missing (the dashboard chip) narrows it to held units
+// with no est_value. Without ?view the page is the card inventory, as before.
 const GROUP_WORDS: Record<InventoryGroup, string> = {
   selling: "selling cards",
   holding: "holding cards",
@@ -31,9 +45,71 @@ export default async function InventoryPage({
     cost?: string | string[];
     group?: string | string[];
     price?: string | string[];
+    view?: string | string[];
+    est?: string | string[];
   }>;
 }) {
   const params = await searchParams;
+  const { view, missingEst } = parseInventoryView(params);
+  const header = (
+    <header className="pg-head">
+      <div>
+        <h1 className="pg-h1">Inventory</h1>
+        <p className="pg-lead">
+          {view === "sealed" ? (
+            <>Sealed boxes, blasters and packs, one row per unit. Read-only.</>
+          ) : (
+            <>
+              Individually tracked cards. Bulk-lot commons stay a single cash row
+              and never show up here — that&rsquo;s the point.
+            </>
+          )}
+        </p>
+      </div>
+      <a
+        href="https://app.cardladder.com/collection"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="btn guide"
+      >
+        Card Ladder
+        <span aria-hidden>↗</span>
+      </a>
+    </header>
+  );
+
+  if (view === "sealed") {
+    const supabase = await createClient();
+    const [{ data: sealedRows, error: sealedError }, { count: cardCount }] = await Promise.all([
+      supabase
+        .from("sealed_products")
+        .select(SEALED_VIEW_COLUMNS)
+        .order("acquired_on", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: true }),
+      supabase.from("cards").select("id", { count: "exact", head: true }).in("status", ["held", "listed"]),
+    ]);
+    const units = ((sealedRows ?? []) as unknown as Record<string, unknown>[]).map(normalizeSealedUnit);
+    return (
+      <main className="pg">
+        {header}
+        <InventoryTabs
+          view="sealed"
+          cards={cardCount ?? null}
+          sealed={sealedError ? null : units.filter(isSealedHeld).length}
+        />
+        {sealedError ? (
+          <p className="ban err" role="alert">
+            <span>
+              <b>Couldn&rsquo;t load sealed products.</b> {sealedError.message}
+            </span>
+          </p>
+        ) : (
+          <SealedInventory units={units} missingEst={missingEst} />
+        )}
+      </main>
+    );
+  }
+
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const missingCost = first(params.cost) === "missing";
   const group = missingCost ? null : parseGroup(params.group);
@@ -49,11 +125,15 @@ export default async function InventoryPage({
   // The editor's Location pick-list (schema/029). Before 029 is applied the
   // table is absent; its error is ignored and the list falls back to the
   // distinct locations of cards and bulk lots (lib/cardEdit.ts).
+  // "SEALED n" on the tab: held + listed units (the same statuses as
+  // isSealedHeld in lib/sealedView.ts; if that predicate is flipped, flip this
+  // filter too). A failed read (e.g. 028 not applied) leaves the count off.
   const [
     { data: cards, error },
     { data: trackedRows },
     { data: spotRows },
     { data: bulkRows },
+    { count: sealedCount, error: sealedCountError },
   ] = await Promise.all([
     cardQuery
       .order("acquired_on", { ascending: false, nullsFirst: false })
@@ -65,6 +145,10 @@ export default async function InventoryPage({
       ),
     supabase.from("inventory_locations").select("name"),
     supabase.from("bulk_lots").select("location"),
+    supabase
+      .from("sealed_products")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["held", "listed"]),
   ]);
   const locations = locationOptions(
     (spotRows ?? []).map((r) => r.name as string | null),
@@ -87,24 +171,12 @@ export default async function InventoryPage({
 
   return (
     <main className="pg">
-      <header className="pg-head">
-        <div>
-          <h1 className="pg-h1">Inventory</h1>
-          <p className="pg-lead">
-            Individually tracked cards. Bulk-lot commons stay a single cash row
-            and never show up here — that&rsquo;s the point.
-          </p>
-        </div>
-        <a
-          href="https://app.cardladder.com/collection"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn guide"
-        >
-          Card Ladder
-          <span aria-hidden>↗</span>
-        </a>
-      </header>
+      {header}
+      <InventoryTabs
+        view="cards"
+        cards={error ? null : ((cards ?? []) as Card[]).filter(isOnHand).length}
+        sealed={sealedCountError ? null : (sealedCount ?? null)}
+      />
 
       {error && (
         <p className="ban err" role="alert">

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Bucket } from "@/lib/inventory-import/overrides";
 import type { BoardBulkLot, BoardCard } from "./inventoryBoard";
 import type { InventorySummary } from "./model";
+import type { SealedBoardUnit } from "./sealedBoard";
 import type { Card, Txn } from "./profit";
 
 // Reads for the scoreboard. SELECT only, anon key + the signed-in user's
@@ -155,4 +156,35 @@ export async function loadInventoryBoard(supabase: SupabaseClient): Promise<{
     selectAll<RawBulkLot>(supabase, "bulk_lots", "bucket, card_count, total_value"),
   ]);
   return { cards: cardRows.map(normalizeBoardCard), bulkLots: bulkRows.map(normalizeBulkLot) };
+}
+
+// ---------------------------------------------------------------- sealed
+// Held sealed units for the SEALED · HELD board and the Sealed slice of the
+// Inventory total (lib/dashboard/sealedBoard.ts). SELECT only, RLS-scoped.
+// The query pre-filters to held / listed so it stays small; isSealedHeld()
+// in lib/sealedView.ts is still what decides "held". Loaded on its own by the
+// dashboard page so a failure (or a missing table before 028) never touches
+// the rest.
+
+type RawSealedUnit = Record<keyof SealedBoardUnit, unknown>;
+
+export function normalizeSealedBoardUnit(r: RawSealedUnit): SealedBoardUnit {
+  return {
+    id: Number(r.id),
+    status: String(r.status),
+    category: r.category == null ? null : String(r.category),
+    intent: r.intent == null ? null : String(r.intent),
+    acquisition_cost: toCentsOrNull(r.acquisition_cost),
+    est_value: toCentsOrNull(r.est_value),
+  };
+}
+
+export async function loadSealedBoard(supabase: SupabaseClient): Promise<SealedBoardUnit[]> {
+  const rows = await selectAll<RawSealedUnit>(
+    supabase,
+    "sealed_products",
+    "id, status, category, intent, acquisition_cost, est_value",
+    { column: "status", in: ["held", "listed"] },
+  );
+  return rows.map(normalizeSealedBoardUnit);
 }

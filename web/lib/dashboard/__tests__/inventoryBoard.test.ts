@@ -9,6 +9,7 @@ import {
   tierFor,
   type BoardBulkLot,
   type BoardCard,
+  type BoardSealedUnit,
   type InventoryBoardModel,
 } from "../inventoryBoard";
 import { normalizeBoardCard, normalizeBulkLot, toCentsOrNull } from "../load";
@@ -275,5 +276,81 @@ describe("loader normalization", () => {
       card_count: 7,
       total_value: 6671,
     });
+  });
+});
+
+describe("buildInventoryBoard: held sealed in the total (Johnny, Dec 5)", () => {
+  const sealed = (o: Partial<BoardSealedUnit>): BoardSealedUnit => ({
+    status: "held",
+    acquisition_cost: null,
+    est_value: null,
+    ...o,
+  });
+  const cards = [card({ est_value: 6000, acquisition_cost: 4000 }), card({ intent: "hold", est_value: 3000 })];
+
+  it("no sealed units: three segments, no sealed, total unchanged", () => {
+    const m = buildInventoryBoard(cards, []);
+    expect(m.segments.map((s) => s.key)).toEqual(["selling", "holding", "pc"]);
+    expect(m.sealed).toBeNull();
+    expect(m.totalCents).toBe(9000);
+  });
+
+  it("only sold / opened sealed: segment hidden, total unchanged", () => {
+    const m = buildInventoryBoard(cards, [], [
+      sealed({ status: "sold", est_value: 5000 }),
+      sealed({ status: "opened", est_value: 5000 }),
+    ]);
+    expect(m.segments.map((s) => s.key)).toEqual(["selling", "holding", "pc"]);
+    expect(m.sealed).toBeNull();
+    expect(m.totalCents).toBe(9000);
+  });
+
+  it("total includes held sealed; listed counts; est falls back to cost; neither adds 0", () => {
+    const m = buildInventoryBoard(cards, [], [
+      sealed({ est_value: 10000, acquisition_cost: 8000 }), // est
+      sealed({ status: "listed", acquisition_cost: 4000 }), // listed, cost fallback
+      sealed({}), // neither: 0, missing est
+      sealed({ status: "sold", est_value: 99999 }), // not held
+    ]);
+    expect(m.sealed).toEqual({ valueCents: 14000, units: 3, missingEst: 2 });
+    expect(m.totalCents).toBe(9000 + 14000);
+    const seg = m.segments.find((s) => s.key === "sealed")!;
+    expect(seg).toMatchObject({ label: "Sealed", valueCents: 14000 });
+  });
+
+  it("four segments: widths proportional, MIN_SEGMENT_PCT for a tiny one, sum 100", () => {
+    const m = buildInventoryBoard(
+      [card({ est_value: 50000 }), card({ intent: "hold", est_value: 30000 }), card({ category: "pc", est_value: 100 })],
+      [],
+      [sealed({ est_value: 20000 })],
+    );
+    expect(m.segments.map((s) => s.key)).toEqual(["selling", "holding", "pc", "sealed"]);
+    const w = m.segments.map((s) => s.widthPct);
+    expect(w[2]).toBe(MIN_SEGMENT_PCT);
+    expect(w.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 6);
+    expect(w[3] / w[0]).toBeCloseTo(20000 / 50000, 6);
+    expect(segmentWidths([50000, 30000, 100, 20000])).toEqual(w);
+  });
+
+  it("sealed never leaks into card groups, cost, gap, singles or missingPrice", () => {
+    const base = buildInventoryBoard(cards, [{ bucket: "1", card_count: 2, total_value: 200 }]);
+    const withSealed = buildInventoryBoard(cards, [{ bucket: "1", card_count: 2, total_value: 200 }], [
+      sealed({ est_value: 5000, acquisition_cost: 1000 }),
+      sealed({ acquisition_cost: 700 }),
+    ]);
+    expect(withSealed.groups).toEqual(base.groups);
+    expect(withSealed.cost).toEqual(base.cost);
+    expect(withSealed.gap).toEqual(base.gap);
+    expect(withSealed.singles).toBe(base.singles);
+    expect(withSealed.missingPrice).toBe(base.missingPrice);
+    expect(withSealed.selling).toEqual(base.selling);
+    expect(withSealed.totalCents).toBe(base.totalCents + 5700);
+  });
+
+  it("held sealed with zero value still shows the segment (0 width) and counts as missing", () => {
+    const m = buildInventoryBoard([], [], [sealed({})]);
+    expect(m.sealed).toEqual({ valueCents: 0, units: 1, missingEst: 1 });
+    expect(m.segments.map((s) => [s.key, s.widthPct])).toContainEqual(["sealed", 0]);
+    expect(m.totalCents).toBe(0);
   });
 });

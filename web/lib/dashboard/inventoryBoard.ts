@@ -20,10 +20,21 @@
 //   * gap = sum(est_value - acquisition_cost) over ONLY the cards that have
 //     both. Comparing total value to known cost would set the value of 80
 //     cards against the cost of 13 and read as a huge fake gain.
+//
+// Sealed (Johnny, Dec 5: "Include sealed in the big inventory total")
+//   * Held sealed units (isSealedHeld: held OR listed, pc included) add a
+//     fourth "Sealed" segment and roll into totalCents. Each unit is valued
+//     at est_value, falling back to acquisition_cost when est is missing (the
+//     same rule as the Sealed board's split bar); a unit with neither adds 0
+//     and is counted in sealed.missingEst.
+//   * Sealed never touches the card figures: groups, singles, cost, gap,
+//     missingPrice and the Selling breakdown stay cards (+ bulk) only.
+//   * No held sealed units -> no Sealed segment and sealed = null.
 
 import { BUCKETS, type Bucket } from "@/lib/inventory-import/overrides";
 import { bucketFor } from "@/lib/inventory-import/plan";
 import { INVENTORY_GROUPS, inventoryGroup, type InventoryGroup } from "@/lib/inventoryGroups";
+import { sealedHeldValue } from "@/lib/sealedView";
 
 export type BoardCard = {
   id: number;
@@ -55,8 +66,17 @@ export type GroupTotals = {
   missingPrice: number;
 };
 
+/** A held sealed unit for the total (money in cents; see lib/dashboard/sealedBoard.ts). */
+export type BoardSealedUnit = {
+  status: string;
+  acquisition_cost: number | null;
+  est_value: number | null;
+};
+
+export type SegmentKey = InventoryGroup | "sealed";
+
 export type Segment = {
-  key: InventoryGroup;
+  key: SegmentKey;
   label: string;
   valueCents: number;
   /** Bar width in percent; 0 for an empty group, MIN_SEGMENT_PCT at least otherwise. */
@@ -75,8 +95,10 @@ export type BreakdownRow = {
 export type InventoryBoardModel = {
   groups: Record<InventoryGroup, GroupTotals>;
   segments: Segment[];
-  /** Selling + Holding + PC (bulk is inside Selling). */
+  /** Selling + Holding + PC (bulk is inside Selling) + held Sealed. */
   totalCents: number;
+  /** Held sealed (est, else cost). null when there are no held sealed units. */
+  sealed: { valueCents: number; units: number; missingEst: number } | null;
   /** Single cards in the three groups (bulk excluded). */
   singles: number;
   cost: { knownCents: number; withCost: number; singles: number };
@@ -89,10 +111,11 @@ export type InventoryBoardModel = {
   selling: { rows: BreakdownRow[]; total: { count: number; valueCents: number }; caption: string };
 };
 
-export const GROUP_LABEL: Record<InventoryGroup, string> = {
+export const GROUP_LABEL: Record<SegmentKey, string> = {
   selling: "Selling",
   holding: "Holding",
   pc: "PC",
+  sealed: "Sealed",
 };
 
 export const BUCKET_LABEL: Record<Bucket, string> = { "1": "$1", "3": "$3", "5": "$5", "6_20": "$6–20" };
@@ -132,7 +155,11 @@ export function segmentWidths(values: number[]): number[] {
   return raw.map((p, i) => (p === 0 ? 0 : small[i] ? MIN_SEGMENT_PCT : p * restScale));
 }
 
-export function buildInventoryBoard(cards: BoardCard[], bulkLots: BoardBulkLot[]): InventoryBoardModel {
+export function buildInventoryBoard(
+  cards: BoardCard[],
+  bulkLots: BoardBulkLot[],
+  sealedUnits: BoardSealedUnit[] = [],
+): InventoryBoardModel {
   const empty = (): GroupTotals => ({ valueCents: 0, cards: 0, valuedCards: 0, missingPrice: 0 });
   const groups: Record<InventoryGroup, GroupTotals> = { selling: empty(), holding: empty(), pc: empty() };
 
@@ -188,12 +215,18 @@ export function buildInventoryBoard(cards: BoardCard[], bulkLots: BoardBulkLot[]
   groups.selling.cards += bulkCards;
   groups.selling.valueCents += bulkValue;
 
-  const totalCents = INVENTORY_GROUPS.reduce((s, g) => s + groups[g].valueCents, 0);
-  const widths = segmentWidths(INVENTORY_GROUPS.map((g) => groups[g].valueCents));
-  const segments = INVENTORY_GROUPS.map((g, i) => ({
-    key: g,
-    label: GROUP_LABEL[g],
-    valueCents: groups[g].valueCents,
+  // Held sealed: est_value, else cost, else 0 per unit (sealedHeldValue).
+  const sealedHeld = sealedHeldValue(sealedUnits);
+  const sealed = sealedHeld.units > 0 ? sealedHeld : null;
+
+  const keys: SegmentKey[] = sealed ? [...INVENTORY_GROUPS, "sealed"] : [...INVENTORY_GROUPS];
+  const valueOf = (k: SegmentKey) => (k === "sealed" ? (sealed?.valueCents ?? 0) : groups[k].valueCents);
+  const totalCents = keys.reduce((s, k) => s + valueOf(k), 0);
+  const widths = segmentWidths(keys.map(valueOf));
+  const segments = keys.map((k, i) => ({
+    key: k,
+    label: GROUP_LABEL[k],
+    valueCents: valueOf(k),
     widthPct: widths[i],
   }));
 
@@ -217,6 +250,7 @@ export function buildInventoryBoard(cards: BoardCard[], bulkLots: BoardBulkLot[]
     groups,
     segments,
     totalCents,
+    sealed,
     singles,
     cost: { knownCents: knownCost, withCost, singles },
     gap: gapCards > 0 ? { cents: gapCents, cards: gapCards } : null,

@@ -122,17 +122,21 @@ not TRUNCATE (RLS does not check it).
 - **COGS.** `tracked_inventory` and the tax views are unchanged, the same
   deferral as bulk lots. Whether on-hand sealed cost counts toward ending
   inventory is Johnny's call.
-- **Dashboard.** The Inventory board (in progress, separate work) should later
-  include sealed value in Selling / PC. Daisy designs that.
+- **Dashboard.** Built read-only (TE-19). Held sealed (held + listed, pc
+  included; `isSealedHeld` in `web/lib/sealedView.ts`) is a fourth violet
+  "Sealed" segment in the Inventory board's headline total, valued at
+  est_value falling back to cost, and never mixed into the card groups. The
+  SEALED · HELD board below it breaks it down (`web/lib/dashboard/sealedBoard.ts`).
 
 ## UI needed (not built)
 
 - Add / edit form: product name, year, manufacturer, sport, product type, how
   many to add, unit or total cost, acquired date, category, intent, location,
   estimated value.
-- A sealed list, or a Sealed tab on Inventory, grouped by lot.
+- ~~A Sealed tab on Inventory, grouped by lot~~: built read-only
+  (`/inventory?view=sealed`, TE-19).
 - Sell (one unit, or N from a lot) and Open actions.
-- Sealed totals on the dashboard.
+- ~~Sealed totals on the dashboard~~: built (TE-19).
 
 ## Apply order
 

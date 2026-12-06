@@ -5,23 +5,27 @@ import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { createPortal } from "react-dom";
 import BottomSheet from "@/components/BottomSheet";
-import type { InventoryBoardModel } from "@/lib/dashboard/inventoryBoard";
+import type { InventoryBoardModel, SegmentKey } from "@/lib/dashboard/inventoryBoard";
 import { money, moneyAria } from "@/lib/dashboard/format";
-import type { InventoryGroup } from "@/lib/inventoryGroups";
+import { SEALED_HREF } from "@/lib/sealedView";
 
 // Inventory + PC board (spec 18): today's estimated value across Selling,
 // Holding and PC, beside the profit hero. Every figure comes from
 // lib/dashboard/inventoryBoard.ts; this only lays it out. Selling opens a
 // breakdown (popover from md up, the shared bottom sheet below md); Holding
-// and PC link to the filtered inventory page.
+// and PC link to the filtered inventory page. Held sealed is a fourth
+// "Sealed" segment (only when there are held units) linking to the Sealed
+// tab; it is in the headline total but never in the card copy below it.
 
-const COLOR: Record<InventoryGroup, string> = {
+const COLOR: Record<SegmentKey, string> = {
   selling: "var(--color-blue)",
   holding: "var(--color-amber)",
   pc: "var(--color-pos)",
+  sealed: "var(--color-sealed)",
 };
 const unsigned = (c: number) => money(c, { signed: false });
 const cardsWord = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
+const unitsWord = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 
 // md is 900px in this app (globals.css --breakpoint-md), the same switch the
 // shell uses between its account menu and its bottom sheet.
@@ -97,14 +101,19 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
 
   const g = m.groups;
   const total = m.totalCents;
-  const seg = (k: InventoryGroup) => m.segments.find((s) => s.key === k)!;
-  const ariaFor = (k: InventoryGroup) => {
+  const seg = (k: SegmentKey) => m.segments.find((s) => s.key === k)!;
+  const ariaFor = (k: SegmentKey) => {
+    if (k === "sealed") {
+      const sl = m.sealed!;
+      const noEst = sl.missingEst > 0 ? `, ${sl.missingEst} missing est.` : "";
+      return `${seg(k).label} ${moneyAria(sl.valueCents, false)}, ${unitsWord(sl.units)}${noEst}, view sealed`;
+    }
     const t = g[k];
     const unpriced = t.missingPrice > 0 ? `, ${t.missingPrice} unpriced` : "";
     const action = k === "selling" ? "open breakdown" : `view ${k === "pc" ? "PC" : "holding"} cards`;
     return `${seg(k).label} ${moneyAria(t.valueCents, false)}, ${cardsWord(t.cards)}${unpriced}, ${action}`;
   };
-  const href = (k: InventoryGroup) => `/inventory?group=${k}`;
+  const href = (k: SegmentKey) => (k === "sealed" ? SEALED_HREF : `/inventory?group=${k}`);
   const toggle = () => setOpen((o) => !o);
 
   // ------------------------------------------------------------ copy
@@ -185,8 +194,19 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
           <div className="sb-invbar sb-nobar">No estimated values yet</div>
         )}
 
-        <div className="sb-invsegs">
+        <div className={m.segments.length > 3 ? "sb-invsegs sb-n4" : "sb-invsegs"}>
           {m.segments.map((s) => {
+            if (s.key === "sealed") {
+              const sl = m.sealed!;
+              return (
+                <Link key={s.key} href={href(s.key)} className="sb-invseg" aria-label={ariaFor(s.key)}>
+                  <small><i style={{ background: COLOR.sealed }} />{s.label}</small>
+                  <b className={sl.valueCents === 0 ? "sb-nil" : undefined}>{unsigned(sl.valueCents)}</b>
+                  <span>{unitsWord(sl.units)}</span>
+                  {sl.missingEst > 0 && <em>{sl.missingEst} missing est.</em>}
+                </Link>
+              );
+            }
             const t = g[s.key];
             const inner = (
               <>
@@ -269,6 +289,9 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
       <p className="sb-sub" style={{ marginTop: 10 }}>
         Today&rsquo;s snapshot · ignores the date range. Values are estimates (est_value, mostly Card Dealer Pro);
         cards without one are flagged, not counted as $0. Bulk boxes have no cost basis yet.
+        {m.sealed && (
+          <> Sealed counts held and listed units at est. value, or cost where there is no estimate.</>
+        )}
       </p>
 
       {/* Below md: the shell's bottom sheet, portalled to <body> so it takes
