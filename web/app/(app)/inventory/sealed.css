@@ -357,13 +357,17 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-chip:hover { color: var(--color-ink); }
 .se-chip[aria-pressed="true"] { background: var(--color-amber); border-color: var(--color-amber); color: var(--color-on-amber); }
-/* Daisy #57 item 8: all 7 types on one row in the 480px drawer. Measured with
- * Big Shoulders: 12px pad / 6px gap needs 486px; 8px / 5px needs 424px, which
- * fits the 444px content width even with a 15px classic scrollbar. The sheet
- * (<700px) keeps 12px / 6px and wraps. Height / tap target unchanged. */
+/* Daisy #57 item 8: all 7 types on one row in the 480px drawer (444px content).
+ * Measured label widths in Chromium at 13px (text + tracking, ex pad/border):
+ * HOBBY 41.81, BLASTER 56.92, MEGA 36.25, PACK 33.25, CASE 33.25, HANGER 51.38,
+ * OTHER 41.81 = 294.67. With 6px pad + 1px border each side and 4px gaps the
+ * minimum row is 294.67 + 7×14 + 6×4 = 416.67px: 27px slack, 12px even with a
+ * 15px classic scrollbar. nowrap forbids a second row; flex 1 1 auto keeps
+ * each chip at least its label width and shares leftover space so the row
+ * fills edge to edge. The sheet (<700px) keeps 12px / 6px and wraps. */
 @media (min-width: 700px) {
-  .se-chips { gap: 5px; }
-  .se-chip { padding: 0 8px; }
+  .se-chips { flex-wrap: nowrap; gap: 4px; }
+  .se-chip { flex: 1 1 auto; padding: 0 6px; white-space: nowrap; }
 }
 .se-step { display: flex; align-items: stretch; gap: 0; width: max-content; }
 .se-step > button {
