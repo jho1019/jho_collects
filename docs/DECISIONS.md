@@ -838,8 +838,8 @@ or sold (SQLSTATE `23514`), but it can be opened.
 
 Deferred, as with bulk lots: `tracked_inventory` and the tax views do not
 read `sealed_products`. `sealed_inventory` is the integration point. Sale
-profit (`sale_profit` in 026, `web/lib/dashboard/profit.ts`) does not yet
-subtract sealed cost, so a sealed sale reads as missing cost until it does.
+profit in the app (`web/lib/dashboard/profit.ts`) subtracts sold sealed
+cost; see "Sale profit counts sold sealed units in TS; 026 stays card-only".
 See `docs/sealed-products.md`.
 
 ## Location spots are a small table; `cards.location` stays free text
@@ -959,3 +959,36 @@ as `cards_pc_guard`. Writers no longer set `cards.est_*` directly. Last write
 wins across sources. A composite FK `(card_id, user_id)` (with a new
 always-true `cards_id_user_uniq`) stops a history row from landing under the
 wrong owner. See `docs/comps-history.md`.
+
+## Sale profit counts sold sealed units in TS; 026 stays card-only
+
+`saleProfits()` (`web/lib/dashboard/profit.ts`) subtracts the
+`acquisition_cost` of every sold, non-pc `sealed_products` unit linked to a
+sale by `sale_transaction_id`, the same way it subtracts linked cards: a null
+cost counts 0 and flags missing cost, and a sale with nothing linked stays
+missing cost. Fees are not re-derived; they are already inside `net_cash`.
+Without this, every sealed sale read as missing cost with $0 COGS and its
+whole `net_cash` as profit. The sold units load in their own try/catch
+(`loadSoldSealed`), so an absent or unreadable table degrades to the old
+numbers instead of breaking the dashboard. A sale with any sealed unit
+linked is excluded from "best flip": it has no single card title, and a mixed
+sale would show one card's cost against the whole sale's profit.
+
+`schema/026_profit_views.sql` (`sale_profit`, unapplied) is deliberately
+**not** changed: adding the sealed join would make 026 depend on 028, which
+sorts after it. Before 026 is ever applied, its `sale_profit` must be updated
+(or superseded by a later migration) to subtract linked sealed cost too, or
+the view and the dashboard will disagree on every sealed sale.
+
+## Deleting a sold sealed unit leaves its sale in the ledger
+
+`deleteSealedUnit` / `deleteSealedLot` (`web/lib/sealedWrites.ts`) delete
+`sealed_products` rows only, never the `transactions` row a sold unit points
+at. That sale is cash that really moved; the ledger is the tax record and a
+unit edit is not the place to rewrite it (`sale_transaction_id` is
+`on delete set null` from the other side, and nothing cascades this way).
+The consequence is visible on purpose: the sale keeps its `net_cash` but has
+no linked cost, so profit shows it as "missing cost" with $0 COGS. The
+delete returns `hadSold` so the UI can warn before the user confirms. To
+remove a sale that never happened, correct the ledger row itself through the
+normal entry path.

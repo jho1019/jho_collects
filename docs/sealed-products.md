@@ -105,13 +105,17 @@ not TRUNCATE (RLS does not check it).
 
 ## Profit and dashboard: integration points, not wired
 
-- **Sale profit.** A sealed sale is a normal sale row, so `net_cash` and every
-  cash figure already include it. `sale_profit` (026, unapplied) and
-  `web/lib/dashboard/profit.ts` subtract only `cards.acquisition_cost` linked
-  by `sale_transaction_id`. They should also sum
-  `sealed_products.acquisition_cost` linked the same way. Until then a sealed
-  sale has no linked cost, shows as `missing_cost`, and its profit is
-  overstated.
+- **Sale profit.** Wired in the app (TS only). A sealed sale is a normal
+  sale row, so `net_cash` and every cash figure already include it.
+  `web/lib/dashboard/profit.ts` `saleProfits()` now subtracts the
+  `acquisition_cost` of sold, non-pc `sealed_products` linked by
+  `sale_transaction_id`, exactly like a linked card's cost (null cost counts
+  0 and flags missing cost). A sealed-only sale's category is `sealed`
+  (Sports side). It is never a "best flip". The dashboard loads sold units in
+  `loadSoldSealed()` (`web/lib/dashboard/load.ts`), failure-tolerant: an
+  unreadable table counts as no sealed. **The unapplied 026 `sale_profit`
+  view is still card-only** and must gain the same sealed join (and so depend
+  on 028) before 026 is ever applied.
 - **On-hand value.** View `sealed_inventory` (security invoker, own rows) is
   on-hand business stock: `status in ('held', 'listed')` and not pc. Columns:
   `units_on_hand`, `units_held`, `units_listed`, `units_without_cost`,
@@ -129,6 +133,24 @@ not TRUNCATE (RLS does not check it).
   known-cost and vs-cost lines include held sealed (cost of units with one;
   gap over units with both an est and a cost). The
   SEALED · HELD board below it breaks it down (`web/lib/dashboard/sealedBoard.ts`).
+
+## Write path (server side built, form not yet)
+
+`web/lib/sealedEdit.ts` (pure validation, shared with the future form),
+`web/lib/sealedWrites.ts` (data layer over a SupabaseClient) and
+`web/app/(app)/inventory/sealedActions.ts` (server actions, user session
+only). Create inserts one row per unit under one new `lot_id` in a single
+insert; a lot entered as sold is inserted held and then sold by ONE
+`sell_sealed_lot` call (one sale row, qty N, amount = N × per-unit price in
+exact cents), with the inserted rows deleted if the sale fails. Unit edits
+use `sell_sealed_product` / `open_sealed_product` for sold / opened; sold
+and opened are final. Lot edits update every unit in one statement and can
+add units. `sellSealedLot` sells N on-hand units of a lot as one sale.
+Deletes remove sealed rows only; see DECISIONS.md "Deleting a sold sealed
+unit leaves its sale in the ledger".
+
+Local end-to-end check (local stack only; refuses any other host), from
+`web/`: `npx tsx --conditions=react-server scripts/sealed-edit-local-e2e.ts`.
 
 ## UI needed (not built)
 
