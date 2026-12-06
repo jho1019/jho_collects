@@ -187,6 +187,114 @@ The last unit gone is the lot gone (a lot is only a shared `lot_id`).
 Deleting a sold unit never deletes its sale: the ledger row stays (cash
 moved) and reads as missing cost in profit. The confirm says so.
 
+## Photos
+
+One photo per **product**, shared by every unit and every lot of it
+(`schema/034_sealed_images.sql`, not applied in prod; see DECISIONS.md
+"Sealed photos are keyed by product"). Phase 1 is data, storage and server;
+phase 2 is the UI ("Photos UI" below).
+
+- **Key.** `sealed_products.product_key` is generated:
+  `sealed_product_key(product_name)` = btrim, collapse whitespace runs to one
+  space, lower-case. `web/lib/sealed-images/key.ts` mirrors it;
+  `scripts/sealed-images-verify.ts` checks parity against the database.
+- **Rows.** `sealed_images`, one per `(user_id, product_key, source)`.
+  `source = 'upload'` is the owner's photo; `'stock'` is a pre-sourced
+  official/retailer shot (`source_url` says where from). Paths must sit under
+  `<user_id>/sealed/` and never in `incoming/`. Owner-only RLS.
+- **Precedence.** Owner upload, always. Else stock, unless the lot hides
+  stock. Else none. `lib/sealed-images/precedence.ts`; the view
+  `sealed_display_images` gives the product-level winner without the per-lot
+  hide flag.
+- **Hide stock.** `sealed_products.hide_stock_image`, written to every unit
+  by the lot editor (`updateSealedLotAction` with `hide_stock_image`);
+  `add_units` copies it. A lot hides stock iff every unit has it. It never
+  hides an owner upload.
+- **Rename.** Renaming a product moves its photos to the new key once no
+  unit is left on the old key (trigger `sealed_products_rekey_images`). If
+  the new key already has a photo of that source, the existing one wins and
+  the moved one's row is deleted; its objects stay as orphans.
+- **Delete.** Deleting the last unit of a product removes its owner upload
+  (row + objects) in `deleteSealedUnit` / `deleteSealedLot`. Best effort: a
+  storage failure never fails the delete. Stock rows stay (catalog).
+- **Storage.** Private bucket `sealed-images` (15 MiB, jpeg/png/webp/heic/heif,
+  owner-folder policies). `<uid>/sealed/incoming/<uuid>` is the raw browser
+  upload, deleted by finalize. `<uid>/sealed/<source>/<uuid>.webp` is the
+  main image (long edge ≤ 600 px, WebP q80, never upscaled) and
+  `<uuid>_t.webp` the 96 px thumb. EXIF orientation is baked in and all
+  metadata stripped; HEIC goes through heic-decode. Files are tens of KB.
+- **Routes** (session client, JSON only, 401 without a user):
+  `POST /api/sealed-images/sign {}` → `{path, token, signedUrl}`;
+  `POST /api/sealed-images/finalize {incomingPath, productName|productKey}`
+  stores the owner upload (replacing the old one) and returns the resolved
+  image; `POST /api/sealed-images/remove {productKey}` deletes the owner
+  upload. None of them touch a stock row.
+- **Reads.** `loadDisplayImages(client, units)` → per Sealed-tab group
+  (`lot_id`, else `unit-{id}`), one `sealed_images` read and one
+  `createSignedUrls` call, 1 h URLs.
+- **Drawer read.** `loadSealedPhotos(client, units)` is loadDisplayImages
+  plus what the drawer needs: per group the shown image, the product's
+  upload AND stock URLs (whichever shows) and the lot's hide flag, as a plain
+  object for the client. Same one `sealed_images` read and ONE
+  `createSignedUrls` call; it also signs a stock image hidden behind an
+  upload or a hide. `/inventory?view=sealed` calls it once after the units
+  query; a failure only drops the photos.
+- **Stock seed (local only).** `npx tsx scripts/sealed-images-seed.ts
+  [manifest]` (default `/workspace/sealed-photos/manifest.json`). Refuses any
+  non-localhost Supabase URL and reads only `web/.env.local`, never the shell
+  environment. Re-running replaces the same rows. Check with
+  `npx tsx scripts/sealed-images-verify.ts`; SQL-level checks (rolled back) in
+  `node scripts/sealed-images-sql-check.mjs`.
+
+### Photos UI
+
+Daisy's sealed photos spec (Dec 5 2026); drop zone / progress / error
+visuals from the card photo spec §3. `components/SealedPhoto.tsx` renders,
+`lib/sealed-images/photoState.ts` (pure, tested) decides, `sp-` classes in
+`app/(app)/inventory/sealed.css`.
+
+- **Sealed tab.** A square thumb (contain, 4px padding, 6px radius, 1px
+  line, well `#0a0f1c` / board-2 light) on lot headers and standalone rows
+  only, never unit rows: 44×44 between the pencil and the name at ≥700px
+  (group header 56px tall), 40×40 top-aligned with the name block below.
+  `<img loading="lazy" decoding="async">` on the 96px thumb, alt = product
+  name. Fine-pointer hover for 300 ms shows a 200px preview of the **main**
+  image captioned "Stock image" / "Your photo", portalled to `<body>`
+  (never clipped), closed by leave / scroll / Escape, `aria-hidden`.
+  Click opens a single-image lightbox (#04060a at 95%, ×/Esc/backdrop,
+  focus held on × and restored). No photo (none, hidden, nothing sourced):
+  the same square, dashed, box icon, not interactive. The dashboard gets
+  no photo.
+- **Drawer block** at the top of PRODUCT in ADD, LOT EDIT and the
+  standalone (combined) form: tile 120 / 96px, source line YOUR PHOTO /
+  STOCK IMAGE / NO PHOTO, "Upload your own" or "Replace", "Remove" (owner
+  photo only, inline confirm naming what shows next), "Wrong box? Hide
+  stock image" / "Show stock image". The tile is a button: click/tap opens
+  `<input type=file accept="image/*">` (no `capture`), drop on it uploads.
+  Files are checked first (`checkPhotoFile`: JPG/PNG/WEBP/HEIC, ≤ 15 MB;
+  HEIC by extension when the browser gives no type); a bad one shows "Use
+  JPG, PNG, HEIC or WEBP under 15 MB" and nothing is sent.
+- **Upload.** `lib/sealed-images/upload.ts`: sign → XHR `PUT` of the raw
+  file to the signed URL (real progress; content-type set explicitly so
+  HEIC passes the bucket's MIME list) → finalize. If the PUT landed but
+  finalize failed, Retry re-runs finalize only. A file the server refuses
+  (type / size / too small) shows its message without Retry.
+- **LOT EDIT / combined.** Every photo action saves at once, on its own,
+  toast "Photo saved", list refreshed, drawer stays open. Hide / show goes
+  through `setSealedHideStockAction` → `setHideStock` (the lot update path
+  for a lot, by unit id for a lot-less unit). None of it is form state, so
+  the discard prompt never counts it. A lot-less standalone unit (product
+  fields read-only) can still change its photo.
+- **ADD.** The chosen file is held locally (preview, YOUR PHOTO) and counts
+  as unsaved for the discard prompt. Typing a name whose key matches a
+  loaded product shows that product's image read-only (no Remove / hide).
+  On Save the units are created first, then the file uploads to the new
+  name's key. If it fails the units stay: toast "Units added. Photo didn't
+  upload." and the same drawer turns into LOT EDIT for the new lot, scrolled
+  to the photo block with the error and Retry focused.
+- **UNIT EDIT.** A display-only 40×40 left of the lot summary; changes go
+  through "Edit lot ›".
+
 ## UI still needed
 
 - Sell N from a lot as one sale (`sellSealedLotAction` exists; no button).

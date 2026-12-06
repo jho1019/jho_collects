@@ -15,6 +15,7 @@ import {
   type UpdateSealedLotResult,
   type UpdateSealedUnitResult,
 } from "@/lib/sealedWrites";
+import { setHideStock } from "@/lib/sealed-images/store";
 
 // The /inventory Sealed tab's writes. Thin wrappers: the signed-in user's
 // session client only (RLS is the access model; no service-role client), the
@@ -83,4 +84,25 @@ export async function deleteSealedLotAction(lotId: string): Promise<DeleteSealed
   const r = await deleteSealedLot(client, lotId);
   revalidate(r.ok);
   return r;
+}
+
+/**
+ * Hide / show a lot's STOCK photo (schema/034), immediately and apart from
+ * the editor's Save. A lot goes through the lot update path (every unit);
+ * a legacy unit with no lot_id is addressed by id. Never hides an upload.
+ */
+export async function setSealedHideStockAction(
+  target: { lotId: string } | { unitIds: number[] },
+  hidden: boolean,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const client = await sessionClient();
+  if (!client) return SIGN_IN;
+  if (typeof hidden !== "boolean") return { ok: false, error: "Hide stock photo must be true or false." };
+  const t =
+    target && typeof target === "object" && "lotId" in target && typeof target.lotId === "string"
+      ? { lotId: target.lotId }
+      : { unitIds: Array.isArray((target as { unitIds?: unknown })?.unitIds) ? (target as { unitIds: unknown[] }).unitIds.map(Number) : [] };
+  const r = await setHideStock(client, t, hidden);
+  revalidate(r.ok);
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
 }

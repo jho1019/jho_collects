@@ -9,6 +9,8 @@ import {
 } from "@/lib/sealedView";
 import InventoryTabs from "@/components/InventoryTabs";
 import SealedInventory from "@/components/SealedInventory";
+import { loadSealedPhotos } from "@/lib/sealed-images/store";
+import type { SealedPhotoMap } from "@/lib/sealed-images/photoState";
 import "./sealed.css";
 import { CARD_COLUMNS, locationOptions } from "@/lib/cardEdit";
 import CardInventory, {
@@ -101,6 +103,17 @@ export default async function InventoryPage({
       supabase.from("bulk_lots").select("location"),
     ]);
     const units = ((sealedRows ?? []) as unknown as Record<string, unknown>[]).map(normalizeSealedUnit);
+    // Photos per group (schema/034): one sealed_images read and ONE
+    // createSignedUrls call for the page. A failure (e.g. 034 not applied)
+    // only drops the photos; the tab still renders with empty squares.
+    let photos: SealedPhotoMap = {};
+    if (!sealedError && units.length) {
+      try {
+        photos = await loadSealedPhotos(supabase, units);
+      } catch (e) {
+        console.warn(`sealed photos: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     const tabs = (
       <InventoryTabs
         view="sealed"
@@ -126,7 +139,7 @@ export default async function InventoryPage({
             </p>
           </>
         ) : (
-          <SealedInventory units={units} missingEst={missingEst} tabs={tabs} locations={locations} />
+          <SealedInventory units={units} missingEst={missingEst} tabs={tabs} locations={locations} photos={photos} />
         )}
       </main>
     );

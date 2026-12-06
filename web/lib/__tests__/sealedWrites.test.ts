@@ -310,6 +310,26 @@ describe("updateSealedLot", () => {
     expect(r.ok && r.units).toHaveLength(4);
   });
 
+  it("hide_stock_image goes to every unit; add_units copies it", async () => {
+    const f = fakeClient({ sealed_products: seed() });
+    const r = await updateSealedLot(f.client, LOT, { hide_stock_image: true, add_units: 1 }, TODAY);
+    expect(r.ok).toBe(true);
+    const ups = ops(f.calls, "update");
+    expect(ups).toHaveLength(1);
+    expect(ups[0].payload).toEqual({ hide_stock_image: true });
+    expect(ups[0].filters).toEqual([["lot_id", "eq", LOT]]);
+    const [added] = ops(f.calls, "insert")[0].payload as Row[];
+    expect(added.hide_stock_image).toBe(true);
+    expect(r.ok && r.units.every((u) => u.hide_stock_image)).toBe(true);
+  });
+
+  it("product_name rename is one UPDATE; the DB trigger (034) re-keys the photo, no app call", async () => {
+    const f = fakeClient({ sealed_products: seed() });
+    await updateSealedLot(f.client, LOT, { product_name: "Prizm Hobby Box" }, TODAY);
+    expect(f.rpcCalls).toHaveLength(0);
+    expect(f.calls.every((c) => c.table === "sealed_products")).toBe(true);
+  });
+
   it("rejects an unknown lot", async () => {
     const f = fakeClient({ sealed_products: seed() });
     expect(await updateSealedLot(f.client, "00000000-0000-4000-8000-000000000000", { location: "x" }, TODAY)).toEqual({

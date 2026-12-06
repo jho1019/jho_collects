@@ -59,6 +59,8 @@ function unit(over: Partial<SealedViewUnit> = {}): SealedViewUnit {
     sale_transaction_id: null,
     exited_on: null,
     opened_on: null,
+    product_key: "2025 prizm basketball hobby",
+    hide_stock_image: false,
     ...over,
   };
 }
