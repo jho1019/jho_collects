@@ -17,7 +17,6 @@ import {
   SEALED_PLATFORMS,
   SEALED_SPORTS,
   SEALED_TYPES,
-  centsToMoney,
   pacificToday,
   type SealedFail,
 } from "@/lib/sealedEdit";
@@ -38,6 +37,7 @@ import {
   formPayloads,
   isDirty,
   isFinal,
+  lotPaidText,
   lotSpotsVary,
   matchSuggestion,
   qtyHelper,
@@ -815,7 +815,7 @@ export default function SealedEditor({
           <span>
             Unit {unitIndex} of {units.length}
           </span>
-          <span>{lotHasCost ? `$${centsToMoney(lotPaid)} paid` : "cost unknown"}</span>
+          <span>{lotPaidText(lotPaid, lotHasCost)}</span>
         </p>
       </div>
       {lotId && (

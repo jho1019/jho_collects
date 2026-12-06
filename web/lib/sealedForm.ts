@@ -11,7 +11,7 @@ import {
   MAX_LOT_QTY,
   SEALED_SPORTS,
   centsToMoney,
-  lotTotal,
+  moneyToCents,
   shortDate,
   validateSealedAdd,
   validateSealedLotPatch,
@@ -25,6 +25,10 @@ import {
   type SealedUnitPatch,
 } from "@/lib/sealedEdit";
 import type { SealedViewUnit } from "@/lib/sealedView";
+import { money as displayMoney } from "@/lib/dashboard/format";
+
+/** Money in text, the way the Sealed tab shows it: "$1,230.00". Display only. */
+export const moneyText = (cents: number) => displayMoney(cents, { signed: false });
 
 /**
  * add      — "+ ADD SEALED": PRODUCT, PURCHASE, VALUE & STATUS, NOTES.
@@ -324,12 +328,12 @@ export function errorCount(errors: FormErrors): number {
 export const errorSummary = (n: number) => `${n} ${n === 1 ? "field needs" : "fields need"} a fix`;
 
 // ------------------------------------------------------------- read-outs
-/** "Total $129.98" under cost per unit, or null while qty / cost don't parse. */
+/** "Total $129.98" / "Total $1,299.80" under cost per unit, or null while qty / cost don't parse. */
 export function totalReadout(qty: string, cost: string): string | null {
   const n = Number(qty);
   const c = parseMoney(cost);
   if (!Number.isInteger(n) || n < 1 || n > MAX_LOT_QTY || "error" in c || c.value == null) return null;
-  return `Total $${lotTotal(n, c.value)}`;
+  return `Total ${moneyText(n * moneyToCents(c.value))}`;
 }
 
 /** Qty stepper: whole numbers between min and max. */
@@ -376,7 +380,7 @@ export function estInfo(value: string, unit: Pick<SealedViewUnit, "est_value" | 
     stored != null && src != null && src !== "manual"
       ? {
           label: sourceLabel(src),
-          text: `${sourceLabel(src)} $${storedText}${unit?.est_valued_on ? ` · ${shortDate(unit.est_valued_on)}` : ""}`,
+          text: `${sourceLabel(src)} ${moneyText(stored)}${unit?.est_valued_on ? ` · ${shortDate(unit.est_valued_on)}` : ""}`,
           restore: storedText,
         }
       : null;
@@ -438,6 +442,9 @@ export function applySuggestion(v: SealedFormValues, s: ProductSuggestion): Seal
 }
 
 // ----------------------------------------------------------------- copy
+/** UNIT EDIT lot summary: "$1,230.00 paid", or "cost unknown". */
+export const lotPaidText = (cents: number, hasCost: boolean) => (hasCost ? `${moneyText(cents)} paid` : "cost unknown");
+
 export const unitsWord = (n: number) => `${n} ${n === 1 ? "unit" : "units"}`;
 export const addedToast = (n: number) => `Added ${unitsWord(n)}`;
 export const deletedToast = (n: number) => `Deleted ${unitsWord(n)}`;

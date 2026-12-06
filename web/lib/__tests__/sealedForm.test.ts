@@ -17,6 +17,7 @@ import {
   firstBadField,
   formFromStored,
   isDirty,
+  lotPaidText,
   lotPayload,
   matchSuggestion,
   productSuggestions,
@@ -232,9 +233,23 @@ describe("errors: copy, ordering, first bad field", () => {
 });
 
 describe("read-outs", () => {
+  it("unit-edit lot summary uses the Sealed tab money format", () => {
+    expect(lotPaidText(41000, true)).toBe("$410.00 paid");
+    expect(lotPaidText(123000, true)).toBe("$1,230.00 paid");
+    expect(lotPaidText(0, true)).toBe("$0.00 paid");
+    expect(lotPaidText(0, false)).toBe("cost unknown");
+  });
+
+  it("estimate source text has a thousands separator; restore value stays plain", () => {
+    const info = estInfo("", { est_value: 123456, est_value_source: "cdp", est_valued_on: "2026-12-01" });
+    expect(info.source?.text).toBe("CDP $1,234.56 · Dec 1");
+    expect(info.source?.restore).toBe("1234.56");
+  });
+
   it("live total in exact cents", () => {
     expect(totalReadout("2", "64.99")).toBe("Total $129.98");
     expect(totalReadout("3", "0")).toBe("Total $0.00");
+    expect(totalReadout("10", "129.98")).toBe("Total $1,299.80");
     expect(totalReadout("2", "abc")).toBeNull();
     expect(totalReadout("25", "1")).toBeNull();
   });
