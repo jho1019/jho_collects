@@ -12,6 +12,7 @@ import {
   buildSealedGroups,
   filterSealed,
   hasSealedFilters,
+  isSealedHeld,
   sealedMoney,
   sealedSportOptions,
   type SealedFilters,
@@ -483,9 +484,15 @@ function IntentTag({ intent }: { intent: SealedViewUnit["intent"] }) {
   );
 }
 
-/** Missing est is a dashed amber chip, never $0. Manual est gets an "M". */
+/**
+ * Missing est on a held / listed unit is a dashed amber chip, never $0; on an
+ * opened / sold unit it is the muted "—" (nothing left to estimate). Manual
+ * est gets an "M".
+ */
 function Est({ u }: { u: SealedViewUnit }) {
-  if (u.est_value == null) return <span className="sl-noest">no est.</span>;
+  if (u.est_value == null) {
+    return isSealedHeld(u) ? <span className="sl-noest">no est.</span> : <span className="text-ink-muted">—</span>;
+  }
   const manual = u.est_value_source === "manual";
   return (
     <span className="whitespace-nowrap">

@@ -5,7 +5,14 @@ import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { createPortal } from "react-dom";
 import BottomSheet from "@/components/BottomSheet";
-import type { InventoryBoardModel, SegmentKey } from "@/lib/dashboard/inventoryBoard";
+import {
+  costItemsText,
+  gapItemsText,
+  sealedAtCostNote,
+  sealedSegmentSub,
+  type InventoryBoardModel,
+  type SegmentKey,
+} from "@/lib/dashboard/inventoryBoard";
 import { money, moneyAria } from "@/lib/dashboard/format";
 import { SEALED_HREF } from "@/lib/sealedView";
 
@@ -15,7 +22,8 @@ import { SEALED_HREF } from "@/lib/sealedView";
 // breakdown (popover from md up, the shared bottom sheet below md); Holding
 // and PC link to the filtered inventory page. Held sealed is a fourth
 // "Sealed" segment (only when there are held units) linking to the Sealed
-// tab; it is in the headline total but never in the card copy below it.
+// tab; it is in the headline total and the known cost / vs-cost lines, but
+// never in the card groups or the Selling breakdown.
 
 const COLOR: Record<SegmentKey, string> = {
   selling: "var(--color-blue)",
@@ -25,7 +33,6 @@ const COLOR: Record<SegmentKey, string> = {
 };
 const unsigned = (c: number) => money(c, { signed: false });
 const cardsWord = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
-const unitsWord = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 
 // md is 900px in this app (globals.css --breakpoint-md), the same switch the
 // shell uses between its account menu and its bottom sheet.
@@ -105,8 +112,7 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
   const ariaFor = (k: SegmentKey) => {
     if (k === "sealed") {
       const sl = m.sealed!;
-      const noEst = sl.missingEst > 0 ? `, ${sl.missingEst} missing est.` : "";
-      return `${seg(k).label} ${moneyAria(sl.valueCents, false)}, ${unitsWord(sl.units)}${noEst}, view sealed`;
+      return `${seg(k).label} ${moneyAria(sl.valueCents, false)}, ${sealedSegmentSub(sl).replace(" · ", ", ")}, view sealed`;
     }
     const t = g[k];
     const unpriced = t.missingPrice > 0 ? `, ${t.missingPrice} unpriced` : "";
@@ -117,13 +123,14 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
   const toggle = () => setOpen((o) => !o);
 
   // ------------------------------------------------------------ copy
+  // Cost and gap include held sealed; the item counts say which side is which.
+  const costItems = costItemsText(m);
   const costLine =
-    m.singles === 0 ? (
+    costItems == null ? (
       <>No single cards on hand yet.</>
     ) : (
       <>
-        Known cost <b>{unsigned(m.cost.knownCents)}</b> · {m.cost.withCost} of {m.cost.singles} card
-        {m.cost.singles === 1 ? "" : "s"} {m.cost.singles === 1 ? "has" : "have"} a cost
+        Known cost <b>{unsigned(m.cost.knownCents)}</b> · {costItems}
       </>
     );
   const gapLine = m.gap ? (
@@ -131,8 +138,10 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
       <b className={m.gap.cents >= 0 ? "sb-up" : "sb-dn"}>
         {money(m.gap.cents)}
       </b>{" "}
-      vs cost on the {m.gap.cards === 1 ? "1 card that has" : `${m.gap.cards} cards that have`} both
+      {gapItemsText(m.gap)}
     </>
+  ) : m.sealed ? (
+    <>Nothing has both a cost and a value yet</>
   ) : m.singles > 0 ? (
     <>No card has both a cost and a value yet</>
   ) : null;
@@ -202,8 +211,7 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
                 <Link key={s.key} href={href(s.key)} className="sb-invseg" aria-label={ariaFor(s.key)}>
                   <small><i style={{ background: COLOR.sealed }} />{s.label}</small>
                   <b className={sl.valueCents === 0 ? "sb-nil" : undefined}>{unsigned(sl.valueCents)}</b>
-                  <span>{unitsWord(sl.units)}</span>
-                  {sl.missingEst > 0 && <em>{sl.missingEst} missing est.</em>}
+                  <span>{sealedSegmentSub(sl)}</span>
                 </Link>
               );
             }
@@ -290,7 +298,11 @@ function Board({ model: m, label }: { model: InventoryBoardModel; label: React.R
         Today&rsquo;s snapshot · ignores the date range. Values are estimates (est_value, mostly Card Dealer Pro);
         cards without one are flagged, not counted as $0. Bulk boxes have no cost basis yet.
         {m.sealed && (
-          <> Sealed counts held and listed units at est. value, or cost where there is no estimate.</>
+          <>
+            {" "}
+            Sealed counts held and listed units at est. value, or cost where there is no estimate
+            {sealedAtCostNote(m.sealed) && <> {sealedAtCostNote(m.sealed)}</>}.
+          </>
         )}
       </p>
 

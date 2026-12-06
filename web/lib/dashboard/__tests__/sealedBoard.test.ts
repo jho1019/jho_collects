@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSealedBoard, type SealedBoardUnit } from "../sealedBoard";
+import { buildSealedBoard, sealedLegendKeys, type SealedBoardUnit } from "../sealedBoard";
 import { normalizeSealedBoardUnit } from "../load";
 
 let nextId = 1;
@@ -78,6 +78,31 @@ describe("buildSealedBoard", () => {
     expect(by.hold.widthPct).toBeCloseTo(60, 6);
     expect(m.valueCents).toBe(10000);
     expect(m.units).toBe(4);
+  });
+
+  it("legend UNSET uses the bar's rule (est, else cost): PC $350 est + hanger $5 cost, no est = $355", () => {
+    // Mirrors the seeded dev fixtures Daisy reviewed: her "$230" subtracted a
+    // cost-fallback SELL from an est-only total; the bar and legend agree.
+    const m = buildSealedBoard([
+      u({ intent: "hold", acquisition_cost: 50000, est_value: 68600 }),
+      u({ intent: "sell", acquisition_cost: 60000, est_value: 70000 }),
+      u({ intent: "sell", acquisition_cost: 14200 }), // no est -> cost
+      u({ category: "pc", intent: null, acquisition_cost: 30000, est_value: 35000 }),
+      u({ intent: null, product_name: "hanger", acquisition_cost: 500 } as Partial<SealedBoardUnit>), // no est -> cost
+      u({ status: "opened", intent: null, acquisition_cost: 30000 }), // not held
+    ]);
+    const keys = sealedLegendKeys(m);
+    expect(keys.map((k) => [k.key, k.valueCents])).toEqual([
+      ["hold", 68600],
+      ["sell", 84200],
+      ["unset", 35500],
+    ]);
+    expect(m.split.find((s) => s.key === "unset")!.units).toBe(2);
+  });
+
+  it("legend omits UNSET when it is 0", () => {
+    const m = buildSealedBoard([u({ intent: "hold", est_value: 100 }), u({ intent: "sell", est_value: 200 })]);
+    expect(sealedLegendKeys(m).map((k) => k.key)).toEqual(["hold", "sell"]);
   });
 
   it("pc held units count in the board like any other held unit", () => {

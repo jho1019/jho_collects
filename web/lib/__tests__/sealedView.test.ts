@@ -65,7 +65,16 @@ describe("value rule: est, else cost, else 0", () => {
       { status: "sold", est_value: 99900, acquisition_cost: 100 },
       { status: "opened", est_value: 5000, acquisition_cost: 5000 },
     ]);
-    expect(v).toEqual({ valueCents: 14000, units: 3, missingEst: 2 });
+    expect(v).toEqual({
+      valueCents: 14000,
+      units: 3,
+      missingEst: 2,
+      atCostCents: 4000,
+      knownCostCents: 12000,
+      withCost: 2,
+      gapCents: 2000,
+      gapUnits: 1,
+    });
   });
 });
 
@@ -134,6 +143,13 @@ describe("filterSealed", () => {
   it("est=missing: held / listed with no est only", () => {
     expect(filterSealed(units, NO_SEALED_FILTERS, true).map((u) => u.id)).toEqual([units[1].id, units[2].id]);
     expect(hasSealedFilters(NO_SEALED_FILTERS, true)).toBe(true);
+  });
+  it("opened / sold with no est are not 'missing est.': excluded from the filter and the count", () => {
+    const opened = unit({ product_name: "2025 Prizm Basketball Hobby", status: "opened", est_value: null, acquisition_cost: 30000 });
+    const sold = unit({ status: "sold", est_value: null });
+    expect(filterSealed([opened, sold], NO_SEALED_FILTERS, true)).toEqual([]);
+    expect(sealedMoney([opened, sold]).missingEst).toBe(0);
+    expect(sealedHeldValue([opened, sold])).toMatchObject({ units: 0, missingEst: 0, atCostCents: 0 });
   });
   it("sport options sorted, no-sport last", () => {
     expect(sealedSportOptions(units)).toEqual(["Basketball", "Football", ""]);

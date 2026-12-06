@@ -61,6 +61,9 @@ table.sl-tb td { height: 48px; }
   font-weight: 800; font-size: 18px; line-height: 1.15; letter-spacing: 0.03em; text-transform: uppercase;
   color: var(--color-ink); overflow-wrap: anywhere;
 }
+/* Desktop table only (standalone row + lot header): cap long names so they
+   don't crowd STATUS at 1280. Mobile cards (.sl-mgh1 / .sl-mun) are untouched. */
+.sl-tb .sl-name { max-width: 300px; padding-right: 16px; }
 .sl-x { font: 600 13px var(--font-mono); letter-spacing: 0; color: var(--color-sealed); white-space: nowrap; }
 .sl-sub {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;

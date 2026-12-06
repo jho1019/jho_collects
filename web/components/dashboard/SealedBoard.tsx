@@ -1,5 +1,6 @@
+import { Fragment } from "react";
 import Link from "next/link";
-import type { SealedBoardModel, SealedIntentKey } from "@/lib/dashboard/sealedBoard";
+import { sealedLegendKeys, type SealedBoardModel, type SealedIntentKey } from "@/lib/dashboard/sealedBoard";
 import { money, moneyAria, pct } from "@/lib/dashboard/format";
 import { SEALED_HREF, SEALED_MISSING_EST_HREF } from "@/lib/sealedView";
 
@@ -18,7 +19,6 @@ const unsigned = (c: number) => money(c, { signed: false });
 const unitsWord = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 
 export default function SealedBoard({ model: m }: { model: SealedBoardModel }) {
-  const split = (k: SealedIntentKey) => m.split.find((s) => s.key === k)!;
   const gap = m.unrealized;
   const gapCls = gap == null ? "sb-nil" : gap.cents > 0 ? "sb-up" : gap.cents < 0 ? "sb-dn" : "sb-nil";
   const pctText =
@@ -85,10 +85,18 @@ export default function SealedBoard({ model: m }: { model: SealedBoardModel }) {
                 ))}
           </div>
           <div className="sb-slleg">
-            <span>
-              <i style={{ background: COLOR.hold }} />
-              Hold {unsigned(split("hold").valueCents)} · <i style={{ background: COLOR.sell }} />
-              Sell {unsigned(split("sell").valueCents)}
+            {/* Unset (pc + no intent) only when non-zero; each key stays whole and
+                the line wraps between keys at 390px rather than clipping. */}
+            <span className="sb-slkeys">
+              {sealedLegendKeys(m).map((s, i) => (
+                <Fragment key={s.key}>
+                  {i > 0 && " · "}
+                  <span>
+                    <i style={{ background: COLOR[s.key] }} />
+                    {LABEL[s.key]} {unsigned(s.valueCents)}
+                  </span>
+                </Fragment>
+              ))}
             </span>
             {m.missingEst > 0 && (
               <Link href={SEALED_MISSING_EST_HREF} className="sb-chip sb-warn">

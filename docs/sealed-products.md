@@ -125,7 +125,9 @@ not TRUNCATE (RLS does not check it).
 - **Dashboard.** Built read-only (TE-19). Held sealed (held + listed, pc
   included; `isSealedHeld` in `web/lib/sealedView.ts`) is a fourth violet
   "Sealed" segment in the Inventory board's headline total, valued at
-  est_value falling back to cost, and never mixed into the card groups. The
+  est_value falling back to cost, and never mixed into the card groups. Its
+  known-cost and vs-cost lines include held sealed (cost of units with one;
+  gap over units with both an est and a cost). The
   SEALED · HELD board below it breaks it down (`web/lib/dashboard/sealedBoard.ts`).
 
 ## UI needed (not built)

@@ -27,14 +27,24 @@
 //     at est_value, falling back to acquisition_cost when est is missing (the
 //     same rule as the Sealed board's split bar); a unit with neither adds 0
 //     and is counted in sealed.missingEst.
-//   * Sealed never touches the card figures: groups, singles, cost, gap,
-//     missingPrice and the Selling breakdown stay cards (+ bulk) only.
+//   * sealed.atCostCents is the part of the Sealed segment counted at cost
+//     (cost of held units with no est); the segment sub-line and footnote
+//     show it so the legend reconciles with the est-only Sealed board.
+//   * Headline cost and gap include held sealed (Daisy, Dec 5 review):
+//     cost.knownCents = card known cost + held sealed known cost;
+//     gap = sum(est - cost) over cards with both PLUS held sealed units with
+//     both. The counts stay split (cost.withCost / cost.sealedWithCost,
+//     gap.cards / gap.sealedUnits) so the copy can say "1 card + 12 sealed
+//     units" and never calls a sealed unit a card.
+//   * Everything else stays cards (+ bulk) only: groups, singles,
+//     missingPrice and the Selling breakdown.
 //   * No held sealed units -> no Sealed segment and sealed = null.
 
 import { BUCKETS, type Bucket } from "@/lib/inventory-import/overrides";
 import { bucketFor } from "@/lib/inventory-import/plan";
 import { INVENTORY_GROUPS, inventoryGroup, type InventoryGroup } from "@/lib/inventoryGroups";
 import { sealedHeldValue } from "@/lib/sealedView";
+import { money } from "./format";
 
 export type BoardCard = {
   id: number;
@@ -97,13 +107,25 @@ export type InventoryBoardModel = {
   segments: Segment[];
   /** Selling + Holding + PC (bulk is inside Selling) + held Sealed. */
   totalCents: number;
-  /** Held sealed (est, else cost). null when there are no held sealed units. */
-  sealed: { valueCents: number; units: number; missingEst: number } | null;
+  /**
+   * Held sealed (est, else cost). atCostCents = the part counted at cost
+   * (cost of held units with no est). null when there are no held sealed units.
+   */
+  sealed: { valueCents: number; units: number; missingEst: number; atCostCents: number } | null;
   /** Single cards in the three groups (bulk excluded). */
   singles: number;
-  cost: { knownCents: number; withCost: number; singles: number };
-  /** null when no card has both a cost and a value. */
-  gap: { cents: number; cards: number } | null;
+  /**
+   * knownCents = card known cost + held sealed known cost. withCost / singles
+   * are CARDS only ("N of M cards have a cost"); sealedWithCost = held sealed
+   * units with a cost (0 when there is no held sealed).
+   */
+  cost: { knownCents: number; withCost: number; singles: number; sealedWithCost: number };
+  /**
+   * sum(est - cost) over cards with both + held sealed units with both.
+   * cards = cards with both; sealedUnits = held sealed units with both.
+   * null when nothing has both.
+   */
+  gap: { cents: number; cards: number; sealedUnits: number } | null;
   /** Single cards (three groups) with no est_value. */
   missingPrice: number;
   bulk: { buckets: { bucket: Bucket; label: string; count: number; valueCents: number }[]; cards: number; valueCents: number };
@@ -216,8 +238,11 @@ export function buildInventoryBoard(
   groups.selling.valueCents += bulkValue;
 
   // Held sealed: est_value, else cost, else 0 per unit (sealedHeldValue).
-  const sealedHeld = sealedHeldValue(sealedUnits);
-  const sealed = sealedHeld.units > 0 ? sealedHeld : null;
+  const sh = sealedHeldValue(sealedUnits);
+  const sealed =
+    sh.units > 0
+      ? { valueCents: sh.valueCents, units: sh.units, missingEst: sh.missingEst, atCostCents: sh.atCostCents }
+      : null;
 
   const keys: SegmentKey[] = sealed ? [...INVENTORY_GROUPS, "sealed"] : [...INVENTORY_GROUPS];
   const valueOf = (k: SegmentKey) => (k === "sealed" ? (sealed?.valueCents ?? 0) : groups[k].valueCents);
@@ -252,10 +277,57 @@ export function buildInventoryBoard(
     totalCents,
     sealed,
     singles,
-    cost: { knownCents: knownCost, withCost, singles },
-    gap: gapCards > 0 ? { cents: gapCents, cards: gapCards } : null,
+    cost: { knownCents: knownCost + sh.knownCostCents, withCost, singles, sealedWithCost: sh.withCost },
+    gap:
+      gapCards + sh.gapUnits > 0
+        ? { cents: gapCents + sh.gapCents, cards: gapCards, sealedUnits: sh.gapUnits }
+        : null,
     missingPrice: INVENTORY_GROUPS.reduce((s, g) => s + groups[g].missingPrice, 0),
     bulk: { buckets: bulkBuckets, cards: bulkCards, valueCents: bulkValue },
     selling: { rows, total, caption: TIER_CAPTION },
   };
+}
+
+// ------------------------------------------------------------------ copy
+// Pure strings for the board (InventoryBoard.tsx), here so they are tested.
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "1 card + 12 sealed units" / "3 cards" / "12 sealed units"; zero sides dropped. "" when both are 0. */
+export function itemsText(cards: number, sealedUnits: number): string {
+  return [cards > 0 ? plural(cards, "card") : "", sealedUnits > 0 ? plural(sealedUnits, "sealed unit") : ""]
+    .filter(Boolean)
+    .join(" + ");
+}
+
+/**
+ * Text after "Known cost $X · ". With no held sealed it is the cards-only
+ * "N of M cards have a cost"; with held sealed it counts what has a cost,
+ * "1 card + 12 sealed units". null = no cost line amount to show (no cards
+ * and no held sealed: "No single cards on hand yet.").
+ */
+export function costItemsText(m: Pick<InventoryBoardModel, "cost" | "sealed" | "singles">): string | null {
+  const c = m.cost;
+  if (!m.sealed) {
+    if (m.singles === 0) return null;
+    return `${c.withCost} of ${plural(c.singles, "card")} ${c.singles === 1 ? "has" : "have"} a cost`;
+  }
+  return itemsText(c.withCost, c.sealedWithCost) || "nothing has a cost yet";
+}
+
+/** Text after the gap amount: "vs cost on the 1 card + 10 sealed units that have both". */
+export function gapItemsText(gap: NonNullable<InventoryBoardModel["gap"]>): string {
+  const n = gap.cards + gap.sealedUnits;
+  return `vs cost on the ${itemsText(gap.cards, gap.sealedUnits)} that ${n === 1 ? "has" : "have"} both`;
+}
+
+/** Sealed segment sub-line: "12 units · $125.00 at cost", or "12 units" when nothing is counted at cost. */
+export function sealedSegmentSub(s: NonNullable<InventoryBoardModel["sealed"]>): string {
+  const units = plural(s.units, "unit");
+  return s.atCostCents > 0 ? `${units} · ${money(s.atCostCents, { signed: false })} at cost` : units;
+}
+
+/** Footnote aside: "(2 units without an est. counted at cost)", or null when none. */
+export function sealedAtCostNote(s: NonNullable<InventoryBoardModel["sealed"]>): string | null {
+  return s.missingEst > 0 ? `(${plural(s.missingEst, "unit")} without an est. counted at cost)` : null;
 }

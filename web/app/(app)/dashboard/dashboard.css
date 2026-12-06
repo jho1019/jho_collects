@@ -206,6 +206,9 @@ a.sb-chip:hover { background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .sb-slleg i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .sb-slleg .sb-chip { font-size: 11px; text-transform: none; letter-spacing: 0; }
+/* Keys wrap between each other (never clipped); a key itself stays whole. */
+.sb-slkeys { min-width: 0; white-space: normal; }
+.sb-slkeys > span { white-space: nowrap; }
 
 /* Selling breakdown (popover and sheet share it) */
 table.sb-bdt { width: 100%; border-collapse: collapse; font: 500 12.5px var(--font-mono); }

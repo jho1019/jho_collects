@@ -44,24 +44,65 @@ export function sealedUnitValueCents(u: { est_value: number | null; acquisition_
   return u.est_value ?? u.acquisition_cost ?? 0;
 }
 
+/** Held sealed rolled up for the dashboard Inventory board (see sealedHeldValue). */
+export type SealedHeldValue = {
+  /** Sum of est_value, else cost, else 0 over held units (the Sealed segment). */
+  valueCents: number;
+  /** Held units (held + listed). */
+  units: number;
+  /** Held units with no est_value (cost fallback or 0). */
+  missingEst: number;
+  /**
+   * The part of valueCents counted at cost: acquisition_cost summed over held
+   * units with no est_value (a unit with neither adds 0). The Inventory
+   * board's "12 units · $125.00 at cost" sub-line.
+   */
+  atCostCents: number;
+  /** Known acquisition_cost over held units, and how many have one. */
+  knownCostCents: number;
+  withCost: number;
+  /** sum(est - cost) over held units with BOTH, and how many. */
+  gapCents: number;
+  gapUnits: number;
+};
+
 /**
  * Held sealed for the dashboard Inventory board's headline total and its
  * Sealed segment: each held unit valued est_value, else cost, else 0 (a unit
- * with no estimate is still counted in missingEst).
+ * with no estimate is still counted in missingEst). Also the sealed side of
+ * the board's known cost and vs-cost gap.
  */
 export function sealedHeldValue(
   units: { status: string; est_value: number | null; acquisition_cost: number | null }[],
-): { valueCents: number; units: number; missingEst: number } {
-  let value = 0;
-  let n = 0;
-  let missing = 0;
+): SealedHeldValue {
+  const r: SealedHeldValue = {
+    valueCents: 0,
+    units: 0,
+    missingEst: 0,
+    atCostCents: 0,
+    knownCostCents: 0,
+    withCost: 0,
+    gapCents: 0,
+    gapUnits: 0,
+  };
   for (const u of units) {
     if (!isSealedHeld(u)) continue;
-    n++;
-    value += sealedUnitValueCents(u);
-    if (u.est_value == null) missing++;
+    r.units++;
+    r.valueCents += sealedUnitValueCents(u);
+    if (u.est_value == null) {
+      r.missingEst++;
+      r.atCostCents += u.acquisition_cost ?? 0;
+    }
+    if (u.acquisition_cost != null) {
+      r.withCost++;
+      r.knownCostCents += u.acquisition_cost;
+      if (u.est_value != null) {
+        r.gapUnits++;
+        r.gapCents += u.est_value - u.acquisition_cost;
+      }
+    }
   }
-  return { valueCents: value, units: n, missingEst: missing };
+  return r;
 }
 
 // ------------------------------------------------------------- normalize

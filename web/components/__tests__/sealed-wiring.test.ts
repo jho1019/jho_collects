@@ -23,9 +23,13 @@ describe("sealed wiring", () => {
     expect(sealedBoard).toContain("missing est. →");
   });
 
-  it("Sealed segment is violet; card copy stays about cards", () => {
+  it("Sealed segment is violet; cost / gap / at-cost copy comes from the model helpers", () => {
     expect(board).toContain('sealed: "var(--color-sealed)"');
-    expect(board).toContain("have\"} a cost");
+    expect(board).toContain("{costItems}");
+    expect(board).toContain("{gapItemsText(m.gap)}");
+    expect(board).toContain("<span>{sealedSegmentSub(sl)}</span>");
+    expect(board).toContain("sealedAtCostNote(m.sealed)");
+    expect(board).not.toContain("missing est.");
     expect(css).toMatch(/--color-sealed:\s+#b892ff/);
     expect(css).toContain("--color-sealed: #6c3fd1;");
   });
@@ -40,6 +44,19 @@ describe("sealed wiring", () => {
     expect(score).toContain("sealed && sealed.units > 0 ? <SealedBoard model={sealed} /> : null");
     const afterRow = score.slice(score.indexOf("{invBoard}\n      </div>"));
     expect(afterRow.indexOf("{sealedBoard}")).toBeLessThan(afterRow.indexOf("sb-lsb"));
+  });
+
+  it("Est: opened / sold with no est is the muted dash; held / listed keep the chip", () => {
+    expect(tab).toContain(
+      'return isSealedHeld(u) ? <span className="sl-noest">no est.</span> : <span className="text-ink-muted">—</span>;',
+    );
+  });
+
+  it("Sealed board legend: keys from sealedLegendKeys, wrapping between keys", () => {
+    expect(sealedBoard).toContain("sealedLegendKeys(m).map");
+    const dcss = read("../../app/(app)/dashboard/dashboard.css");
+    expect(dcss).toContain(".sb-slkeys > span { white-space: nowrap; }");
+    expect(dcss).not.toMatch(/\.sb-slleg[^{]*\{[^}]*(text-overflow|white-space:\s*nowrap)/);
   });
 
   it("the Sealed tab is read-only: no server actions, no editor, no writes", () => {

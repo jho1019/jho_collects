@@ -81,3 +81,11 @@ export function buildSealedBoard(units: SealedBoardUnit[]): SealedBoardModel {
     valueCents: held.reduce((s, u) => s + sealedUnitValueCents(u), 0),
   };
 }
+
+/**
+ * Legend keys under the split bar: HOLD and SELL always, UNSET only when its
+ * value (est, falling back to cost, like the bar) is non-zero.
+ */
+export function sealedLegendKeys(m: Pick<SealedBoardModel, "split">): SealedBoardModel["split"] {
+  return m.split.filter((s) => s.key !== "unset" || s.valueCents !== 0);
+}
