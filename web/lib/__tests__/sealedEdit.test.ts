@@ -296,6 +296,19 @@ describe("validateSealedLotPatch", () => {
     expect(validateSealedLotPatch({ acquired_on: "2026-11-25" }, TODAY, units).ok).toBe(true);
   });
 
+  it("hide_stock_image: boolean only; written only when some unit differs", () => {
+    const units = [u(), u({ id: 2, hide_stock_image: true })];
+    const r = validateSealedLotPatch({ hide_stock_image: true }, TODAY, units);
+    expect(r.ok && r.update).toEqual({ hide_stock_image: true });
+    const same = validateSealedLotPatch({ hide_stock_image: true }, TODAY, [u({ hide_stock_image: true })]);
+    expect(same.ok && same.update).toEqual({});
+    // A row read before 034 (no column) counts as false.
+    const legacy = validateSealedLotPatch({ hide_stock_image: false }, TODAY, [u()]);
+    expect(legacy.ok && legacy.update).toEqual({});
+    expect(errs(validateSealedLotPatch({ hide_stock_image: "yes" }, TODAY, units)).hide_stock_image).toBeTruthy();
+    expect(errs(validateSealedLotPatch({ hide_stock_image: 1 }, TODAY, units)).hide_stock_image).toBeTruthy();
+  });
+
   it("a $0 cost and an empty lot", () => {
     const r = validateSealedLotPatch({ cost_per_unit: "0" }, TODAY, [u()]);
     expect(r.ok && r.update).toEqual({ acquisition_cost: "0.00" });

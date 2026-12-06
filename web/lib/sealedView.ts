@@ -17,6 +17,7 @@ import {
   type SealedProductStatus,
   type SealedProductType,
 } from "@/lib/sealedProducts";
+import { sealedProductKey } from "@/lib/sealed-images/key";
 
 // ------------------------------------------------------------- held rule
 /**
@@ -135,11 +136,15 @@ export type SealedViewUnit = {
   sale_transaction_id: number | null;
   exited_on: string | null;
   opened_on: string | null;
+  /** schema/034: generated sealed_product_key(product_name); the photo key. */
+  product_key: string;
+  /** schema/034: hides the lot's STOCK photo when every unit has it. */
+  hide_stock_image: boolean;
 };
 
 /** Columns the Sealed tab selects. Never user_id / search_text. */
 export const SEALED_VIEW_COLUMNS =
-  "id, lot_id, product_name, year, manufacturer, sport, product_type, category, intent, status, acquisition_cost, acquired_on, est_value, est_value_source, est_valued_on, location, notes, list_price, list_channel, listed_on, sale_transaction_id, exited_on, opened_on";
+  "id, lot_id, product_name, year, manufacturer, sport, product_type, category, intent, status, acquisition_cost, acquired_on, est_value, est_value_source, est_valued_on, location, notes, list_price, list_channel, listed_on, sale_transaction_id, exited_on, opened_on, product_key, hide_stock_image";
 
 /** Same rule as toCentsOrNull in lib/dashboard/load.ts. */
 export function centsOrNull(v: unknown): number | null {
@@ -172,6 +177,8 @@ export function normalizeSealedUnit(r: Record<string, unknown>): SealedViewUnit 
     sale_transaction_id: r.sale_transaction_id == null ? null : Number(r.sale_transaction_id),
     exited_on: s(r.exited_on),
     opened_on: s(r.opened_on),
+    product_key: r.product_key == null ? sealedProductKey(String(r.product_name ?? "")) : String(r.product_key),
+    hide_stock_image: r.hide_stock_image === true,
   };
 }
 

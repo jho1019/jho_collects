@@ -25,6 +25,7 @@ import {
   type SealedResult,
 } from "@/lib/sealedEdit";
 import { SEALED_VIEW_COLUMNS, normalizeSealedUnit, type SealedViewUnit } from "@/lib/sealedView";
+import { cleanupOrphanUploads } from "@/lib/sealed-images/objects";
 
 const TABLE = "sealed_products";
 type Row = Record<string, unknown>;
@@ -253,6 +254,8 @@ export async function updateSealedLot(
       acquisition_cost: head.acquisition_cost,
       acquired_on: head.acquired_on,
       location: head.location,
+      // schema/034: a new unit joins the lot's hide-stock state.
+      hide_stock_image: head.hide_stock_image ?? false,
       status: "held",
       est_value: null,
       notes: null,
@@ -312,12 +315,17 @@ export type DeleteSealedResult = SealedResult<{ deleted: number; hadSold: boolea
  * transactions (FK is on delete set null): that cash really moved. The sale
  * then has no linked cost and reads as "missing cost" in profit. hadSold
  * tells the UI to warn about exactly that. See docs/DECISIONS.md.
+ * The only other write: when no unit of a product is left, its owner photo
+ * (sealed_images source='upload' + objects) is removed; stock photos stay.
  */
 async function deleteWhere(client: SupabaseClient, column: "id" | "lot_id", value: number | string): Promise<DeleteSealedResult> {
-  const { data, error } = await client.from(TABLE).delete().eq(column, value).select("id, status");
+  const { data, error } = await client.from(TABLE).delete().eq(column, value).select("id, status, product_key");
   if (error) return fail(error);
   const rows = (data ?? []) as Row[];
   if (rows.length === 0) return { ok: false, error: column === "id" ? "Unit not found." : "Lot not found." };
+  // schema/034: the last unit of a product takes its OWNER photo with it
+  // (stock stays). Best effort: never fails the delete.
+  await cleanupOrphanUploads(client, rows.map((x) => (x.product_key == null ? null : String(x.product_key))));
   return { ok: true, deleted: rows.length, hadSold: rows.some((x) => x.status === "sold") };
 }
 

@@ -59,7 +59,8 @@ export type SealedField =
   | "sold_on"
   | "sold_platform"
   | "opened_on"
-  | "add_units";
+  | "add_units"
+  | "hide_stock_image";
 
 export type SealedFieldErrors = Partial<Record<SealedField | typeof FORM_ERROR, string>>;
 
@@ -491,7 +492,7 @@ export function validateSealedUnitPatch(
 
 export const LOT_PATCH_FIELDS = [
   "product_name", "year", "manufacturer", "sport", "product_type", "category",
-  "cost_per_unit", "acquired_on", "location", "add_units",
+  "cost_per_unit", "acquired_on", "location", "add_units", "hide_stock_image",
 ] as const;
 
 /** Raw edit of a whole lot. Applies to every unit, sold ones included. */
@@ -509,6 +510,8 @@ export type SealedLotUpdate = {
   acquisition_cost?: string;
   acquired_on?: string;
   location?: string | null;
+  /** Hides the lot's STOCK photo (schema/034); never an owner upload. */
+  hide_stock_image?: boolean;
 };
 
 /** One stored unit of the lot, as the lot validator needs it. */
@@ -528,6 +531,8 @@ export type CurrentLotUnit = {
   exited_on: string | null;
   opened_on: string | null;
   listed_on?: string | null;
+  /** schema/034; absent on rows read before 034 = false. */
+  hide_stock_image?: boolean | null;
 };
 
 export type ValidateLotResult =
@@ -570,6 +575,10 @@ export function validateSealedLotPatch(
   if (has(o, "cost_per_unit")) put("cost_per_unit", money(o.cost_per_unit, { required: MSG.cost }));
   if (has(o, "acquired_on")) put("acquired_on", date(o.acquired_on, today, MSG.acquired));
   if (has(o, "location")) put("location", text(o.location, 60, "Location", true));
+  if (has(o, "hide_stock_image")) {
+    if (typeof o.hide_stock_image === "boolean") v.hide_stock_image = o.hide_stock_image;
+    else errors.hide_stock_image = "Hide stock photo must be true or false.";
+  }
   let addUnits = 0;
   if (has(o, "add_units") && !blank(o.add_units)) {
     const room = MAX_LOT_QTY - units.length;
@@ -598,6 +607,9 @@ export function validateSealedLotPatch(
   }
   if ("cost_per_unit" in v && differs("acquisition_cost", v.cost_per_unit, true)) {
     update.acquisition_cost = v.cost_per_unit as string;
+  }
+  if (typeof v.hide_stock_image === "boolean" && units.some((x) => (x.hide_stock_image ?? false) !== v.hide_stock_image)) {
+    update.hide_stock_image = v.hide_stock_image;
   }
   // sealed_products_intent_null_for_pc: a pc lot has no plan.
   if (v.category === "pc" && units.some((x) => x.intent != null)) update.intent = null;
