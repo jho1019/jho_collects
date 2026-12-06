@@ -93,6 +93,38 @@ export function lotTotal(qty: number, perUnit: string | number): string {
 
 const MAX_CENTS = 9_999_999_999; // numeric(10,2)
 
+// ------------------------------------------------------------------ dates
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-11-20" → "Nov 20" (Daisy's error copy). Anything else comes back as is. */
+export function shortDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return iso;
+  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}`;
+}
+
+const DATE_LABEL: Record<"listed_on" | "sold_on" | "opened_on", string> = {
+  listed_on: "Listed date",
+  sold_on: "Sold date",
+  opened_on: "Opened date",
+};
+
+/** "Sold date can't be before purchase date (Nov 20)". */
+export function beforePurchaseMessage(k: "listed_on" | "sold_on" | "opened_on", acquiredOn: string): string {
+  return `${DATE_LABEL[k]} can't be before purchase date (${shortDate(acquiredOn)})`;
+}
+
+// Field messages Daisy's spec names exactly. Shared by the form and the server.
+export const MSG = {
+  productName: "Add a product name",
+  productType: "Pick a product type",
+  cost: "Add the cost per unit ($0 is fine)",
+  acquired: "Add the purchase date",
+  listPrice: "Add a list price",
+  listPricePositive: "List price must be more than $0",
+  soldPrice: "Add a sold price",
+} as const;
+
 // ---------------------------------------------------------------- parsers
 type R<T> = { value: T } | { error: string };
 const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -219,17 +251,17 @@ export function validateSealedAdd(raw: unknown, today: string): ValidateAddResul
 
   const name = text(o.product_name, 120, "Product name", true);
   if ("error" in name) errors.product_name = name.error;
-  else if (name.value == null) errors.product_name = "Product name is required.";
+  else if (name.value == null) errors.product_name = MSG.productName;
   else v.product_name = name.value;
 
   take(errors, v, "year", year(o.year));
   take(errors, v, "manufacturer", text(o.manufacturer, 60, "Manufacturer", true));
   take(errors, v, "sport", blank(o.sport) ? { value: null } : oneOf(o.sport, SEALED_SPORTS, "Pick a sport."));
-  take(errors, v, "product_type", oneOf(o.product_type, SEALED_TYPES, "Pick a product type."));
+  take(errors, v, "product_type", oneOf(o.product_type, SEALED_TYPES, MSG.productType));
   take(errors, v, "category", blank(o.category) ? { value: "business" } : oneOf(o.category, ["business", "pc"] as const, "Pick Business or PC."));
   take(errors, v, "qty", intInRange(o.qty, 1, MAX_LOT_QTY, `How many: a whole number from 1 to ${MAX_LOT_QTY}.`));
-  take(errors, v, "cost_per_unit", money(o.cost_per_unit, { required: "Enter the cost per unit (0 is fine)." }));
-  take(errors, v, "acquired_on", date(o.acquired_on, today, "Enter the date you bought it."));
+  take(errors, v, "cost_per_unit", money(o.cost_per_unit, { required: MSG.cost }));
+  take(errors, v, "acquired_on", date(o.acquired_on, today, MSG.acquired));
   take(errors, v, "location", text(o.location, 60, "Location", true));
   take(errors, v, "intent", intent(o.intent));
   take(errors, v, "status", blank(o.status) ? { value: "held" } : oneOf(o.status, ["held", "listed", "opened", "sold"] as const, "Pick a status."));
@@ -239,15 +271,15 @@ export function validateSealedAdd(raw: unknown, today: string): ValidateAddResul
   // Status-conditional fields. Anything foreign to the chosen status is
   // dropped (left null) without being looked at.
   const after = (k: "listed_on" | "sold_on" | "opened_on", d: string | null) => {
-    if (d != null && v.acquired_on && d < v.acquired_on) errors[k] = "Can't be before the purchase date.";
+    if (d != null && v.acquired_on && d < v.acquired_on) errors[k] = beforePurchaseMessage(k, v.acquired_on);
   };
   if (v.status === "listed") {
-    take(errors, v, "list_price", money(o.list_price, { required: "Enter the list price.", positive: "List price must be more than $0." }));
+    take(errors, v, "list_price", money(o.list_price, { required: MSG.listPrice, positive: MSG.listPricePositive }));
     take(errors, v, "listed_on", blank(o.listed_on) ? { value: today } : date(o.listed_on, today));
     take(errors, v, "list_channel", blank(o.list_channel) ? { value: null } : oneOf(o.list_channel, SEALED_PLATFORMS, "Pick where it's listed."));
     after("listed_on", v.listed_on);
   } else if (v.status === "sold") {
-    take(errors, v, "sold_price", money(o.sold_price, { required: "Enter the sale price per unit." }));
+    take(errors, v, "sold_price", money(o.sold_price, { required: MSG.soldPrice }));
     take(errors, v, "sold_on", blank(o.sold_on) ? { value: today } : date(o.sold_on, today));
     take(errors, v, "sold_platform", blank(o.sold_platform) ? { value: "other" } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold."));
     after("sold_on", v.sold_on);
@@ -398,14 +430,14 @@ export function validateSealedUnitPatch(
   } else if (pc && (to === "listed" || to === "sold") && to !== from) {
     errors.status = PC_SELL_REASON;
   } else {
-    const notBefore = (k: SealedField, d: string | null) => {
-      if (d != null && current.acquired_on && d < current.acquired_on) errors[k] = "Can't be before the purchase date.";
+    const notBefore = (k: "listed_on" | "sold_on" | "opened_on", d: string | null) => {
+      if (d != null && current.acquired_on && d < current.acquired_on) errors[k] = beforePurchaseMessage(k, current.acquired_on);
     };
     if (to === "listed") {
       // held → listed, or editing the ask of a listed unit.
       const listing = from !== "listed";
       if (listing || has(o, "list_price")) {
-        const r = money(o.list_price, { required: "Enter the list price.", positive: "List price must be more than $0." });
+        const r = money(o.list_price, { required: MSG.listPrice, positive: MSG.listPricePositive });
         if ("error" in r) errors.list_price = r.error;
         else if (listing || !sameMoney(r.value, current.list_price)) u.list_price = r.value;
       }
@@ -429,7 +461,7 @@ export function validateSealedUnitPatch(
       u.listed_on = null;
       u.list_channel = null;
     } else if (to === "sold" && from !== "sold") {
-      const price = money(o.sold_price, { required: "Enter the sale price." });
+      const price = money(o.sold_price, { required: MSG.soldPrice });
       const on = blank(o.sold_on) ? { value: today } : date(o.sold_on, today);
       const plat = blank(o.sold_platform) ? { value: "other" as const } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold.");
       if ("error" in price) errors.sold_price = price.error;
@@ -525,16 +557,16 @@ export function validateSealedLotPatch(
   if (has(o, "product_name")) {
     const r = text(o.product_name, 120, "Product name", true);
     if ("error" in r) errors.product_name = r.error;
-    else if (r.value == null) errors.product_name = "Product name is required.";
+    else if (r.value == null) errors.product_name = MSG.productName;
     else v.product_name = r.value;
   }
   if (has(o, "year")) put("year", year(o.year));
   if (has(o, "manufacturer")) put("manufacturer", text(o.manufacturer, 60, "Manufacturer", true));
   if (has(o, "sport")) put("sport", blank(o.sport) ? { value: null } : oneOf(o.sport, SEALED_SPORTS, "Pick a sport."));
-  if (has(o, "product_type")) put("product_type", oneOf(o.product_type, SEALED_TYPES, "Pick a product type."));
+  if (has(o, "product_type")) put("product_type", oneOf(o.product_type, SEALED_TYPES, MSG.productType));
   if (has(o, "category")) put("category", oneOf(o.category, ["business", "pc"] as const, "Pick Business or PC."));
-  if (has(o, "cost_per_unit")) put("cost_per_unit", money(o.cost_per_unit, { required: "Enter the cost per unit (0 is fine)." }));
-  if (has(o, "acquired_on")) put("acquired_on", date(o.acquired_on, today, "Enter the date you bought it."));
+  if (has(o, "cost_per_unit")) put("cost_per_unit", money(o.cost_per_unit, { required: MSG.cost }));
+  if (has(o, "acquired_on")) put("acquired_on", date(o.acquired_on, today, MSG.acquired));
   if (has(o, "location")) put("location", text(o.location, 60, "Location", true));
   let addUnits = 0;
   if (has(o, "add_units") && !blank(o.add_units)) {
@@ -604,11 +636,12 @@ export function validateSealedLotSale(
   const errors: SealedFieldErrors = {};
   const v = {} as { qty: number; sold_price: string; sold_on: string; sold_platform: SealedPlatform };
   take(errors, v, "qty", blank(o.qty) ? { value: onHand.length } : intInRange(o.qty, 1, onHand.length, `Sell 1 to ${onHand.length}.`));
-  take(errors, v, "sold_price", money(o.sold_price, { required: "Enter the sale price per unit." }));
+  take(errors, v, "sold_price", money(o.sold_price, { required: MSG.soldPrice }));
   take(errors, v, "sold_on", blank(o.sold_on) ? { value: today } : date(o.sold_on, today));
   take(errors, v, "sold_platform", blank(o.sold_platform) ? { value: "other" } : oneOf(o.sold_platform, SEALED_PLATFORMS, "Pick where it sold."));
-  if (!errors.sold_on && onHand.some((u) => u.acquired_on != null && v.sold_on < u.acquired_on)) {
-    errors.sold_on = "Can't be before the purchase date.";
+  const latest = onHand.reduce<string | null>((m, u) => (u.acquired_on != null && (m == null || u.acquired_on > m) ? u.acquired_on : m), null);
+  if (!errors.sold_on && latest != null && v.sold_on < latest) {
+    errors.sold_on = beforePurchaseMessage("sold_on", latest);
   }
   if (onHand.some((u) => u.category === "pc")) errors.status = PC_SELL_REASON;
   if (!errors.qty && !errors.sold_price && v.qty * moneyToCents(v.sold_price) > MAX_CENTS) {

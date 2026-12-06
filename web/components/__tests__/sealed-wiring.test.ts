@@ -59,12 +59,14 @@ describe("sealed wiring", () => {
     expect(dcss).not.toMatch(/\.sb-slleg[^{]*\{[^}]*(text-overflow|white-space:\s*nowrap)/);
   });
 
-  it("the Sealed tab is read-only: no server actions, no editor, no writes", () => {
+  it("the Sealed tab writes only through SealedEditor's server actions", () => {
     for (const src of [tab, sealedBoard]) {
       expect(src).not.toMatch(/\.(insert|update|upsert|delete)\(/);
       expect(src).not.toContain("use server");
       expect(src).not.toContain("CardEditor");
     }
+    expect(sealedBoard).not.toContain("SealedEditor");
+    expect(tab).toContain("<SealedEditor");
     expect(tab).toContain("No sealed yet");
     expect(tab).toContain("Sealed boxes and packs you track will show here.");
     expect(tab).toContain("Nothing sealed matches these filters");

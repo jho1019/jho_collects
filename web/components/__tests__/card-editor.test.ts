@@ -75,14 +75,17 @@ describe("card editor wiring", () => {
     expect(ed).toContain("disabled={isPc}");
   });
 
-  it("Location: (none) first, + Add spot last, ✓ named Add spot", () => {
-    const sel = ed.slice(ed.indexOf("<select"), ed.indexOf("</select>"));
-    expect(sel.indexOf('<option value="">(none)</option>')).toBeGreaterThan(-1);
+  it("Location: (none) first, + Add spot last, ✓ named Add spot (shared LocationPicker)", () => {
+    const lp = read("../LocationPicker.tsx");
+    expect(ed).toContain("<LocationPicker");
+    const sel = lp.slice(lp.indexOf("<select"), lp.indexOf("</select>"));
+    expect(sel.indexOf('<option value="">{noneLabel}</option>')).toBeGreaterThan(-1);
+    expect(lp).toContain('noneLabel = "(none)"');
     const options = [...sel.matchAll(/<option[^>]*>[^<]*<\/option>/g)].map((m) => m[0]);
-    expect(options[0]).toContain("(none)");
+    expect(options[0]).toContain("{noneLabel}");
     expect(options.at(-1)).toBe("<option value={ADD_SPOT}>+ Add spot</option>");
-    expect(ed).toContain('aria-label="Add spot"');
-    expect(ed).toContain("e.stopPropagation();");
+    expect(lp).toContain('aria-label="Add spot"');
+    expect(lp).toContain("e.stopPropagation();");
   });
 
   it("page loads spots tolerant of a missing table and passes them in", () => {

@@ -57,7 +57,7 @@ describe("validateSealedAdd", () => {
   });
 
   it("requires a product name and caps it at 120", () => {
-    expect(errs(add({ product_name: "  " })).product_name).toMatch(/required/);
+    expect(errs(add({ product_name: "  " })).product_name).toBe("Add a product name");
     expect(errs(add({ product_name: "x".repeat(121) })).product_name).toMatch(/120/);
     expect(add({ product_name: "x".repeat(120) }).ok).toBe(true);
   });
