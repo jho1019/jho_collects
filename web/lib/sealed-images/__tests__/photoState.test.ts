@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { BAD_TYPE_OR_SIZE, MAX_UPLOAD_BYTES } from "@/lib/sealed-images/constants";
 import {
   ADD_PHOTO_FAILED,
+  PHOTO_REMOVED,
+  PHOTO_SAVED,
+  STOCK_HIDDEN,
+  STOCK_RESTORED,
   addPhotoOutcome,
+  photoOpToast,
   checkPhotoFile,
   initialPhotoState,
   photoForName,
@@ -173,6 +178,21 @@ describe("shownImage", () => {
     expect(shownImage({ upload: null, stock: ST, hidden: false })).toEqual({ source: "stock", ...ST });
     expect(shownImage({ upload: null, stock: ST, hidden: true })).toBeNull();
     expect(shownImage({ upload: null, stock: null, hidden: false })).toBeNull();
+  });
+});
+describe("photo toasts (Daisy #58 ruling)", () => {
+  it("the copy, exactly", () => {
+    expect(PHOTO_SAVED).toBe("Photo saved");
+    expect(PHOTO_REMOVED).toBe("Photo removed");
+    expect(STOCK_HIDDEN).toBe("Stock image hidden");
+    expect(STOCK_RESTORED).toBe("Stock image restored");
+  });
+  it("'Photo saved' is for uploads / replaces only", () => {
+    expect(photoOpToast("upload")).toBe("Photo saved");
+    expect(photoOpToast("remove")).toBe("Photo removed");
+    expect(photoOpToast("hide")).toBe("Stock image hidden");
+    expect(photoOpToast("show")).toBe("Stock image restored");
+    for (const op of ["remove", "hide", "show"] as const) expect(photoOpToast(op)).not.toBe(PHOTO_SAVED);
   });
 });
 

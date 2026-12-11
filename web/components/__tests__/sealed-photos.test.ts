@@ -32,6 +32,12 @@ describe("sealed photos wiring", () => {
     expect(photo).toContain("<img src={image.mainUrl}");
   });
 
+  it("layout hooks: every list thumb (photo or empty square) carries data-sealed-thumb", () => {
+    expect(photo).toContain('data-sealed-thumb=""');
+    expect(photo).toContain("<EmptySquare className={`sp-${size}`} thumb />");
+    expect(photo).toContain('data-sealed-thumb={thumb ? "" : undefined}');
+  });
+
   it("file input: image/* and never capture", () => {
     expect(photo).toContain('accept={PHOTO_ACCEPT}');
     expect(photo).not.toMatch(/capture=/);
@@ -41,6 +47,21 @@ describe("sealed photos wiring", () => {
     expect(ed).toContain("<SealedPhotoBlock");
     expect(ed).toContain("<SealedMiniThumb");
     expect(ed).toContain('isDirty(payMode, values, base) || (mode === "add" && photo.local != null)');
+  });
+
+  it("toasts: upload/replace/retry → saved; confirmed remove → removed; hide / show → their own copy", () => {
+    expect(ed).not.toContain("PHOTO_SAVED");
+    expect(ed.match(/photoOpToast\("upload"\)/g)).toHaveLength(1);
+    // photoSaved is the upload path only: file pick + Retry, never remove / hide / show.
+    expect(ed.match(/photoSaved\(true\)/g)).toBeNull();
+    expect(ed.match(/\.then\(photoSaved\)/g)).toHaveLength(2);
+    const remove = ed.slice(ed.indexOf("async function onPhotoRemove()"), ed.indexOf("async function onPhotoStock("));
+    expect(remove).toContain('dispatchPhoto({ type: "removed" });\n      onNotice?.({ message: photoOpToast("remove"), ids: [] });');
+    const stock = ed.slice(ed.indexOf("async function onPhotoStock("), ed.indexOf("function reopenAsLot("));
+    expect(stock).toContain('onNotice?.({ message: photoOpToast(hide ? "hide" : "show"), ids: [] });');
+    // The confirm's Remove button is the one path into onPhotoRemove.
+    expect(ed).toContain("onRemove={() => void onPhotoRemove()}");
+    expect(photo).toContain("onClick={onRemove}");
   });
 
   it("the dashboard sealed board gets no photo", () => {
