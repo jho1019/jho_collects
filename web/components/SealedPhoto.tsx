@@ -26,9 +26,9 @@ export function BoxIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-function EmptySquare({ className }: { className: string }) {
+function EmptySquare({ className, thumb = false }: { className: string; thumb?: boolean }) {
   return (
-    <span className={`sp-sq sp-empty ${className}`} aria-hidden="true">
+    <span className={`sp-sq sp-empty ${className}`} aria-hidden="true" data-sealed-thumb={thumb ? "" : undefined}>
       <BoxIcon />
     </span>
   );
@@ -120,7 +120,7 @@ export function SealedThumb({ image, name, size }: { image: DisplayImage | null 
     };
   }, [pop, hide]);
 
-  if (!image) return <EmptySquare className={`sp-${size}`} />;
+  if (!image) return <EmptySquare className={`sp-${size}`} thumb />;
 
   function onEnter(e: React.PointerEvent) {
     if (e.pointerType !== "mouse" || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
@@ -142,6 +142,7 @@ export function SealedThumb({ image, name, size }: { image: DisplayImage | null 
         ref={btnRef}
         type="button"
         className={`sp-sq sp-thumb sp-${size}`}
+        data-sealed-thumb=""
         aria-label={`View photo of ${name}`}
         onPointerEnter={onEnter}
         onPointerLeave={hide}

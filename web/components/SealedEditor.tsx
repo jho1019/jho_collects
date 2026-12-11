@@ -57,13 +57,13 @@ import type { SealedViewUnit } from "@/lib/sealedView";
 import { sealedProductKey } from "@/lib/sealed-images/key";
 import { sealedGroupKey } from "@/lib/sealed-images/precedence";
 import {
-  PHOTO_SAVED,
   addPhotoOutcome,
   checkPhotoFile,
   initialPhotoState,
   photoForName,
   photoReducer,
   photoView,
+  photoOpToast,
   planAddPhoto,
   shownImage,
   type SealedPhotoMap,
@@ -392,8 +392,9 @@ export default function SealedEditor({
     dispatchPhoto({ type: "failed", message: r.message, retry: r.retry, preview: r.retry ? j.preview : null });
     return false;
   }
+  // Upload / Replace / Retry only; remove and hide / show toast their own copy.
   const photoSaved = (ok: boolean) => {
-    if (ok) onNotice?.({ message: PHOTO_SAVED, ids: [] });
+    if (ok) onNotice?.({ message: photoOpToast("upload"), ids: [] });
   };
 
   function onPhotoFile(file: File) {
@@ -422,7 +423,7 @@ export default function SealedEditor({
     dispatchPhoto({ type: "busy" });
     if (await removeSealedPhoto(photoKey)) {
       dispatchPhoto({ type: "removed" });
-      photoSaved(true);
+      onNotice?.({ message: photoOpToast("remove"), ids: [] });
     } else dispatchPhoto({ type: "opFailed", message: "Couldn't remove the photo. Try again." });
   }
 
@@ -438,7 +439,7 @@ export default function SealedEditor({
     }
     if (ok) {
       dispatchPhoto({ type: "hidden", hidden: hide });
-      photoSaved(true);
+      onNotice?.({ message: photoOpToast(hide ? "hide" : "show"), ids: [] });
     } else dispatchPhoto({ type: "opFailed", message: "Couldn't update the photo. Try again." });
   }
 
@@ -1025,26 +1026,26 @@ export default function SealedEditor({
   const unitSummary = mode === "unit" && unit && (
     <div className="se-lotrow">
     <SealedMiniThumb image={shownImage(photo)} name={unit.product_name} />
-    <div className="se-lot">
-      <div className="min-w-0">
+    <div className="se-lot" data-sealed-lot-summary="">
+      {/* "Edit lot ›" shares only the title line; the meta row below gets the full card width. */}
+      <div className="se-lot-top">
         <p className="se-lot-name">{unit.product_name}</p>
-        <p className="se-lot-sub">
-          <span className="tg sl-type">{unit.product_type}</span>
-          <span>
-            Unit {unitIndex} of {units.length}
-          </span>
-          {paid.paid && <span>{paid.paid}</span>}
-          <span className="se-lot-total">
-            {paid.paid && <span className="se-lot-dot" aria-hidden="true">· </span>}
-            {paid.lot}
-          </span>
-        </p>
+        {lotId && (
+          <button type="button" className="se-link se-lot-edit" onClick={() => toLot()}>
+            Edit lot ›
+          </button>
+        )}
       </div>
-      {lotId && (
-        <button type="button" className="se-link se-lot-edit" onClick={() => toLot()}>
-          Edit lot ›
-        </button>
-      )}
+      {/* Middot before the lot total comes from CSS (::before, only when paid is shown) and is
+          hidden <700px, where the lot total wraps to its own line, so no line starts with a dot. */}
+      <p className="se-lot-sub" data-sealed-lot-meta="">
+        <span className="tg sl-type">{unit.product_type}</span>
+        <span>
+          Unit {unitIndex} of {units.length}
+        </span>
+        {paid.paid && <span>{paid.paid}</span>}
+        <span className={paid.paid ? "se-lot-total se-lot-total--dot" : "se-lot-total"}>{paid.lot}</span>
+      </p>
     </div>
     </div>
   );

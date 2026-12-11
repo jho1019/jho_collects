@@ -245,7 +245,31 @@ export function planAddPhoto(o: { created: boolean; hasFile: boolean; productNam
 
 export type AddPhotoOutcome = { toast: string; reopenLot: boolean };
 
+/** Upload / Replace only. */
 export const PHOTO_SAVED = "Photo saved";
+/** Remove (after the inline confirm) of a persisted owner upload. */
+export const PHOTO_REMOVED = "Photo removed";
+/** "Wrong box? Hide stock image". */
+export const STOCK_HIDDEN = "Stock image hidden";
+/** "Show stock image" (undoes the hide). */
+export const STOCK_RESTORED = "Stock image restored";
+
+export type PhotoOp = "upload" | "remove" | "hide" | "show";
+
+/** The toast for a photo action that succeeded on the server. */
+export function photoOpToast(op: PhotoOp): string {
+  switch (op) {
+    case "upload":
+      return PHOTO_SAVED;
+    case "remove":
+      return PHOTO_REMOVED;
+    case "hide":
+      return STOCK_HIDDEN;
+    case "show":
+      return STOCK_RESTORED;
+  }
+}
+
 export const ADD_PHOTO_FAILED = "Units added. Photo didn't upload.";
 
 /**

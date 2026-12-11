@@ -37,7 +37,7 @@ type Open = (t: SealedEditTarget) => void;
 
 function Pencil({ label, testId, onClick }: { label: string; testId: string; onClick: () => void }) {
   return (
-    <button type="button" className="se-pen" aria-label={label} title="Edit" data-testid={testId} onClick={onClick}>
+    <button type="button" className="se-pen" aria-label={label} title="Edit" data-testid={testId} data-sealed-edit="" onClick={onClick}>
       <span>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M10.5 2.5l3 3L5.5 13.5H2.5v-3l8-8z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
@@ -289,11 +289,11 @@ export default function SealedInventory({
       ) : (
         <>
           {/* ---------------------------------------------- 700px and up */}
-          <div className="hm overflow-x-auto">
+          <div className="hm overflow-x-auto sl-tbw">
             <table className="tb sl-tb">
               <thead>
                 <tr>
-                  <th>Unit #</th>
+                  <th className="sl-uh" data-sealed-unit-header="">Unit #</th>
                   <th>Status</th>
                   <th>Intent</th>
                   <th className="r">Cost</th>
@@ -301,7 +301,7 @@ export default function SealedInventory({
                   <th className="r">Gap</th>
                   <th>Location</th>
                   <th className="r">Acquired</th>
-                  <th>
+                  <th className="se-pen-th">
                     <span className="sr-only">Edit</span>
                   </th>
                 </tr>
@@ -365,17 +365,13 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedG
   return (
     <>
       <tbody className={g.dim ? "sl-dim" : undefined}>
-        <tr className="sl-gh">
-          <td colSpan={9}>
+        <tr className="sl-gh" data-sealed-row="lot">
+          <td colSpan={8}>
+            {/* [28px chevron col] 8 [44 thumb] 12 [title] … [totals] 16 | [44px pencil col] */}
             <div className="sl-ghi">
               <Chevron open={open} onClick={onToggle} controls={id} label={g.product_name} />
-              <Pencil
-                label={`Edit lot ${g.product_name}`}
-                testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
-                onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
-              />
               <SealedThumb image={photos?.[g.key]?.shown} name={g.product_name} size="lg" />
-              <div className="min-w-0">
+              <div className="min-w-0" data-sealed-title="">
                 <div className="sl-name">
                   {g.product_name} <span className="sl-x">× {g.count}</span>
                 </div>
@@ -383,6 +379,13 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedG
               </div>
               <LotMoney g={g} />
             </div>
+          </td>
+          <td className="se-pen-td">
+            <Pencil
+              label={`Edit lot ${g.product_name}`}
+              testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
+              onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
+            />
           </td>
         </tr>
       </tbody>
@@ -429,12 +432,14 @@ function UnitTr({
 }: { u: SealedRow; count?: number; single?: SealedGroup; group?: SealedGroup } & EditProps) {
   const g = (single ?? group)!;
   return (
-    <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`}>
+    <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row={single ? "standalone" : "unit"}>
       <td>
         {single ? (
           <div className="sl-thn">
+            {/* Empty chevron column so the thumb / title share the lot headers' rail. */}
+            <span className="sl-gut" aria-hidden="true" />
             <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="lg" />
-            <div className="min-w-0">
+            <div className="min-w-0" data-sealed-title="">
               <div className="sl-name">
                 {single.product_name}
                 <Notes u={u} />
@@ -492,22 +497,25 @@ function LotCard({
   const m = g.money;
   return (
     <div className={`sl-mlot${g.dim ? " sl-dim" : ""}`}>
-      <div className="sl-mghw">
+      {/* [40 thumb] 12 [title … chevron] 4 [pencil]: the whole title area toggles. */}
+      <div className="sl-mghw" data-sealed-row="lot">
       <SealedThumb image={photos?.[g.key]?.shown} name={g.product_name} size="sm" />
       <button type="button" className="sl-mgh" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-        <span className="sl-mgh1">
-          <span className="sl-name">
-            {g.product_name} <span className="sl-x">× {g.count}</span>
+        <span className="sl-mghb" data-sealed-title="">
+          <span className="sl-mgh1">
+            <span className="sl-name">
+              {g.product_name} <span className="sl-x">× {g.count}</span>
+            </span>
           </span>
-          <span className={`sl-chev${open ? "" : " sl-shut"}`} aria-hidden="true">
-            ▾
+          <span className="sl-mgh2">
+            <span className="tg sl-type">{g.product_type}</span>
+            <span className={`sl-m ${m.gap ? gapCls(m.gap.cents) : "text-ink-muted"}`}>
+              {m.gap ? `GAP ${money(m.gap.cents)}` : "GAP —"}
+            </span>
           </span>
         </span>
-        <span className="sl-mgh2">
-          <span className="tg sl-type">{g.product_type}</span>
-          <span className={`sl-m ${m.gap ? gapCls(m.gap.cents) : "text-ink-muted"}`}>
-            {m.gap ? `GAP ${money(m.gap.cents)}` : "GAP —"}
-          </span>
+        <span className="sl-mchev" data-sealed-chevron="" aria-hidden="true">
+          <span className={`sl-chev${open ? "" : " sl-shut"}`}>▾</span>
         </span>
       </button>
       <Pencil
@@ -560,12 +568,12 @@ function UnitCard({
   const id = useId();
   const g = (single ?? group)!;
   return (
-    <div className={`sl-mu${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`}>
+    <div className={`sl-mu${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row={single ? "standalone" : "unit"}>
       {unitPencil(u, g, all, onEdit, !!single)}
       {single && (
         <div className="sl-mun">
           <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="sm" />
-          <div className="min-w-0">
+          <div className="min-w-0" data-sealed-title="">
             <div className="sl-name">{single.product_name}</div>
             <Subline g={single} pc={u.category === "pc"} />
           </div>
@@ -624,6 +632,7 @@ function Chevron({ open, onClick, controls, label }: { open: boolean; onClick: (
     <button
       type="button"
       className="sl-chevbtn"
+      data-sealed-chevron=""
       aria-expanded={open}
       aria-controls={controls}
       aria-label={`${open ? "Collapse" : "Expand"} ${label}`}

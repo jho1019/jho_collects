@@ -52,10 +52,13 @@
 table.sl-tb td { height: 48px; }
 .sl-tb .sl-m, .sl-m { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sl-tb tr.sl-gh td {
-  height: 56px; padding: 0 10px 0 0; background: var(--color-board);
+  height: 56px; padding: 0 16px 0 0; background: var(--color-board);
   border-top: 1px solid rgb(255 255 255 / 0.08); border-bottom: 1px solid var(--color-grid);
 }
-.sl-ghi { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* Row rail (lot headers + standalone rows): [28px chevron col] 8 [44 thumb] 12
+   [title]. The UNIT # header starts on the thumb's left edge (28 + 8). */
+.sl-ghi { display: flex; align-items: center; gap: 0; min-width: 0; }
+.sl-tb th.sl-uh { padding-left: 36px; }
 .sl-name {
   font-family: var(--font-display); font-variation-settings: "opsz" 72;
   font-weight: 800; font-size: 18px; line-height: 1.15; letter-spacing: 0.03em; text-transform: uppercase;
@@ -80,13 +83,17 @@ table.sl-tb td { height: 48px; }
   font: 600 10px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-ink-muted);
 }
 .sl-tb tr.sl-u > td:first-child { box-shadow: inset 2px 0 0 var(--color-sealed); padding-left: 16px; }
-.sl-tb tr.sl-u.sl-single > td:first-child { padding-left: 12px; }
+.sl-tb tr.sl-u.sl-single > td:first-child { padding-left: 0; }
 .sl-tb tr.sl-u:not(.sl-single) > td:first-child { padding-left: 26px; }
 .sl-idx { display: inline-flex; align-items: center; gap: 2px; font: 600 12.5px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sl-dim { opacity: 0.55; }
 tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 
-/* chevron: 44px hit */
+/* chevron: 44px hit. In the lot header it sits centred on the 28px column:
+   -8px left margin, so its layout box is 28 + the 8px gap and the hit area
+   spills 8px left of the row (.sl-tbw pads the scroller so it isn't clipped). */
+.sl-ghi > .sl-chevbtn { margin: 0 0 0 -8px; }
+.sl-tbw { padding-left: 8px; margin-left: -8px; }
 .sl-chevbtn {
   flex: none; width: 44px; height: 44px; display: inline-grid; place-items: center;
   background: none; border: 0; color: var(--color-ink-muted); cursor: pointer;
@@ -220,14 +227,17 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-pen:hover { color: var(--color-amber); }
 .se-pen:hover > span { border-color: var(--color-line); background: var(--color-cell); }
-.sl-tb td.se-pen-td { width: 52px; padding: 0 4px; text-align: right; }
+/* Far-right action column: 44px on every row (lot header, standalone, unit). */
+.sl-tb td.se-pen-td, .sl-tb th.se-pen-th { width: 44px; min-width: 44px; padding: 0; text-align: right; }
+.sl-tb tr.sl-gh td.se-pen-td { padding: 0; }
+.sl-tb td.se-pen-td > .se-pen { vertical-align: middle; }
 .sl-mu { position: relative; }
 .sl-mu > .se-pen { position: absolute; top: 0; right: 0; }
 .sl-mu > .sl-mun, .sl-mu > .sl-mu1:first-of-type { padding-right: 36px; }
 .sl-mu.sl-single > .sl-mu1 { padding-right: 0; }
-.sl-mghw { position: relative; }
-.sl-mghw > .sl-mgh { padding-right: 48px; }
-.sl-mghw > .se-pen { position: absolute; top: 0; right: 0; }
+/* 390 lot header: pencil pinned right (flex, not absolute) with the chevron
+   4px to its left, so the right edge matches the standalone / unit cards. */
+.sl-mghw > .se-pen { margin-left: 4px; }
 
 /* new / edited rows: 1s violet left-rule pulse */
 @keyframes se-pulse {
@@ -401,7 +411,7 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 
 /* unit edit: read-only lot summary */
 .se-lot {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 16px;
+  display: grid; gap: 4px; margin-top: 16px;
   padding: 10px 12px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-cell);
   box-shadow: inset 2px 0 0 var(--color-sealed);
 }
@@ -411,12 +421,20 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-lot-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 4px; font: 500 12px var(--font-mono); color: var(--color-ink-muted); }
 .se-lot-sub .tg { margin-left: 0; }
-/* "$410.00 paid · lot $1,230.00": on the sheet the lot total gets its own line. */
+/* Title line: name + "Edit lot ›" (44px hit, pulled into the card padding so it
+   doesn't push the meta row down). The meta row spans the full card width and
+   fits one line in the 480px drawer, with a middot before "lot $X" when the
+   paid figure precedes it. Below 700px the lot total takes its own line and the
+   dot is dropped so nothing dangles at the start of that line. */
+.se-lot-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.se-lot-top > .se-lot-name { min-width: 0; }
+.se-lot-sub { margin-top: 0; column-gap: 8px; }
+.se-lot-total--dot::before { content: "·"; content: "·" / ""; margin-right: 8px; }
 @media (max-width: 699.98px) {
   .se-lot-total { flex-basis: 100%; }
-  .se-lot-dot { display: none; }
+  .se-lot-total--dot::before { display: none; }
 }
-.se-lot-edit { min-height: 44px; white-space: nowrap; }
+.se-lot-edit { flex: none; min-height: 44px; margin: -10px -4px -10px 0; white-space: nowrap; }
 
 /* error summary, server banner */
 .se-sumw { position: sticky; top: 0; z-index: 2; background: var(--color-board); }
@@ -470,13 +488,21 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 button.sp-thumb { cursor: zoom-in; }
 @media (hover: hover) { button.sp-thumb:hover { border-color: var(--color-ink-muted); } }
 
-/* placement: 1280 group header (chevron · pencil · thumb ·12px· name) and
-   standalone row; 390 top-aligned with the 2-line name block */
-.sl-ghi > .sp-sq { margin-right: 8px; }
-.sl-thn { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* placement: 1280 lot header (chevron col · thumb ·12px· name) and standalone
+   row (empty 28px col · thumb ·12px· name); 390 top-aligned with the 2-line
+   name block, flush left (no chevron gutter). */
+.sl-ghi > .sp-sq, .sl-thn > .sp-sq { margin-right: 12px; }
+.sl-thn { display: flex; align-items: center; gap: 0; min-width: 0; }
+.sl-gut { flex: none; width: 28px; margin-right: 8px; align-self: stretch; }
 .sl-mghw { display: flex; align-items: flex-start; background: var(--color-board); border-top: 1px solid rgb(255 255 255 / 0.08); }
 .sl-mghw > .sp-sq { margin: 8px 0 0 12px; }
-.sl-mghw > .sl-mgh { flex: 1; min-width: 0; padding-left: 12px; border-top: 0; background: none; }
+.sl-mghw > .sl-mgh {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 0; padding: 0;
+  border-top: 0; background: none;
+}
+.sl-mghb { flex: 1; min-width: 0; display: grid; gap: 4px; padding: 8px 0 8px 12px; }
+.sl-mchev { flex: none; width: 32px; height: 44px; display: grid; place-items: center; color: var(--color-ink-muted); }
+.sl-mu.sl-single { padding-left: 12px; }
 .sl-mun { display: flex; align-items: flex-start; gap: 12px; }
 
 /* hover preview: main image, portalled to <body> so no overflow clips it */
