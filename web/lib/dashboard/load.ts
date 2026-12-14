@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Bucket } from "@/lib/inventory-import/overrides";
 import type { BoardBulkLot, BoardCard } from "./inventoryBoard";
 import type { InventorySummary } from "./model";
-import type { Card, Txn } from "./profit";
+import type { SealedBoardUnit } from "./sealedBoard";
+import type { Card, SoldSealedUnit, Txn } from "./profit";
 
 // Reads for the scoreboard. SELECT only, anon key + the signed-in user's
 // session, so RLS scopes every row. Money arrives as numeric (number or
@@ -83,12 +84,47 @@ export function normalizeCard(r: RawCard): Card {
   };
 }
 
+type RawSoldSealed = Record<keyof SoldSealedUnit, unknown>;
+
+export function normalizeSoldSealed(r: RawSoldSealed): SoldSealedUnit {
+  return {
+    id: Number(r.id),
+    product_name: String(r.product_name ?? ""),
+    status: String(r.status),
+    category: r.category === "pc" ? "pc" : "business",
+    acquisition_cost: toCentsOrNull(r.acquisition_cost),
+    sale_transaction_id: r.sale_transaction_id == null ? null : Number(r.sale_transaction_id),
+  };
+}
+
+/**
+ * Sold sealed units for sale profit. Isolated and failure-tolerant: a missing
+ * or unreadable sealed_products (028 not applied, RLS, network) logs the
+ * message only and counts as no sealed, so the scoreboard still renders
+ * (sealed sales then read as missing cost, as they did before).
+ */
+export async function loadSoldSealed(supabase: SupabaseClient): Promise<SoldSealedUnit[]> {
+  try {
+    const rows = await selectAll<RawSoldSealed>(
+      supabase,
+      "sealed_products",
+      "id, product_name, status, category, acquisition_cost, sale_transaction_id",
+      { column: "status", in: ["sold"] },
+    );
+    return rows.map(normalizeSoldSealed);
+  } catch (err) {
+    console.error("dashboard: sold sealed failed:", err instanceof Error ? err.message : "unknown error");
+    return [];
+  }
+}
+
 export async function loadScoreboardData(supabase: SupabaseClient): Promise<{
   txns: Txn[];
   cards: Card[];
+  sealed: SoldSealedUnit[];
   inventory: InventorySummary | null;
 }> {
-  const [txnRows, cardRows, inv] = await Promise.all([
+  const [txnRows, cardRows, inv, sealed] = await Promise.all([
     selectAll<RawTxn>(
       supabase,
       "transactions",
@@ -100,12 +136,14 @@ export async function loadScoreboardData(supabase: SupabaseClient): Promise<{
       "id, title, player, year, set_name, parallel, grader, grade, status, category, acquisition_cost, acquired_on, exited_on, is_opening_stock, sale_transaction_id",
     ),
     supabase.from("tracked_inventory").select("cards_on_hand, cards_without_cost, known_cost_basis"),
+    loadSoldSealed(supabase),
   ]);
   if (inv.error) throw new Error(`tracked_inventory: ${inv.error.message}`);
   const row = (inv.data ?? [])[0] as Record<string, unknown> | undefined;
   return {
     txns: txnRows.map(normalizeTxn),
     cards: cardRows.map(normalizeCard),
+    sealed,
     inventory: row
       ? {
           cards_on_hand: Number(row.cards_on_hand ?? 0),
@@ -155,4 +193,35 @@ export async function loadInventoryBoard(supabase: SupabaseClient): Promise<{
     selectAll<RawBulkLot>(supabase, "bulk_lots", "bucket, card_count, total_value"),
   ]);
   return { cards: cardRows.map(normalizeBoardCard), bulkLots: bulkRows.map(normalizeBulkLot) };
+}
+
+// ---------------------------------------------------------------- sealed
+// Held sealed units for the SEALED · HELD board and the Sealed slice of the
+// Inventory total (lib/dashboard/sealedBoard.ts). SELECT only, RLS-scoped.
+// The query pre-filters to held / listed so it stays small; isSealedHeld()
+// in lib/sealedView.ts is still what decides "held". Loaded on its own by the
+// dashboard page so a failure (or a missing table before 028) never touches
+// the rest.
+
+type RawSealedUnit = Record<keyof SealedBoardUnit, unknown>;
+
+export function normalizeSealedBoardUnit(r: RawSealedUnit): SealedBoardUnit {
+  return {
+    id: Number(r.id),
+    status: String(r.status),
+    category: r.category == null ? null : String(r.category),
+    intent: r.intent == null ? null : String(r.intent),
+    acquisition_cost: toCentsOrNull(r.acquisition_cost),
+    est_value: toCentsOrNull(r.est_value),
+  };
+}
+
+export async function loadSealedBoard(supabase: SupabaseClient): Promise<SealedBoardUnit[]> {
+  const rows = await selectAll<RawSealedUnit>(
+    supabase,
+    "sealed_products",
+    "id, status, category, intent, acquisition_cost, est_value",
+    { column: "status", in: ["held", "listed"] },
+  );
+  return rows.map(normalizeSealedBoardUnit);
 }

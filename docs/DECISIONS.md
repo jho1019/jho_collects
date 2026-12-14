@@ -838,8 +838,8 @@ or sold (SQLSTATE `23514`), but it can be opened.
 
 Deferred, as with bulk lots: `tracked_inventory` and the tax views do not
 read `sealed_products`. `sealed_inventory` is the integration point. Sale
-profit (`sale_profit` in 026, `web/lib/dashboard/profit.ts`) does not yet
-subtract sealed cost, so a sealed sale reads as missing cost until it does.
+profit in the app (`web/lib/dashboard/profit.ts`) subtracts sold sealed
+cost; see "Sale profit counts sold sealed units in TS; 026 stays card-only".
 See `docs/sealed-products.md`.
 
 ## Location spots are a small table; `cards.location` stays free text
@@ -977,3 +977,86 @@ The cost is that `ON CONFLICT` cannot target it; writes go through
 signed upload URL, never through a server action (Vercel's ~4.5 MB body
 limit). Thumbnails are made at upload because the Free plan has no image
 transformations. See `docs/card-images.md`.
+
+## Sale profit counts sold sealed units in TS; 026 stays card-only
+
+`saleProfits()` (`web/lib/dashboard/profit.ts`) subtracts the
+`acquisition_cost` of every sold, non-pc `sealed_products` unit linked to a
+sale by `sale_transaction_id`, the same way it subtracts linked cards: a null
+cost counts 0 and flags missing cost, and a sale with nothing linked stays
+missing cost. Fees are not re-derived; they are already inside `net_cash`.
+Without this, every sealed sale read as missing cost with $0 COGS and its
+whole `net_cash` as profit. The sold units load in their own try/catch
+(`loadSoldSealed`), so an absent or unreadable table degrades to the old
+numbers instead of breaking the dashboard. A sale with any sealed unit
+linked is excluded from "best flip": it has no single card title, and a mixed
+sale would show one card's cost against the whole sale's profit.
+
+`schema/026_profit_views.sql` (`sale_profit`, unapplied) is deliberately
+**not** changed: adding the sealed join would make 026 depend on 028, which
+sorts after it. Before 026 is ever applied, its `sale_profit` must be updated
+(or superseded by a later migration) to subtract linked sealed cost too, or
+the view and the dashboard will disagree on every sealed sale.
+
+## Deleting a sold sealed unit leaves its sale in the ledger
+
+`deleteSealedUnit` / `deleteSealedLot` (`web/lib/sealedWrites.ts`) delete
+`sealed_products` rows only, never the `transactions` row a sold unit points
+at. That sale is cash that really moved; the ledger is the tax record and a
+unit edit is not the place to rewrite it (`sale_transaction_id` is
+`on delete set null` from the other side, and nothing cascades this way).
+The consequence is visible on purpose: the sale keeps its `net_cash` but has
+no linked cost, so profit shows it as "missing cost" with $0 COGS. The
+delete returns `hadSold` so the UI can warn before the user confirms. To
+remove a sale that never happened, correct the ledger row itself through the
+normal entry path.
+
+## Sealed photos are keyed by product, owner upload beats stock
+
+`schema/034_sealed_images.sql`. A photo belongs to the **product**
+(`sealed_products.product_key = sealed_product_key(product_name)`: trimmed,
+whitespace collapsed, lower-cased), not to a lot or a unit. A lot is one
+product; the same box bought in two lots should share one photo; prod has
+legacy rows with `lot_id` null, so `lot_id` cannot be the key; and copying a
+photo per unit costs storage and drifts. `web/lib/sealed-images/key.ts` must
+stay identical to the SQL function.
+
+`sealed_images` holds at most one `upload` (the owner's photo) and one
+`stock` (pre-sourced official/retailer shot) per product. The upload always
+wins. Stock shows unless the lot hides it: `hide_stock_image` is a per-unit
+column the lot editor writes to every unit, and a lot is hidden iff every
+unit has it, so no new lot table is needed. Hiding never hides an upload.
+
+A rename re-keys the photos in an `AFTER UPDATE OF product_name` row
+trigger, only once no unit is left on the old key; AFTER ROW triggers run
+after the whole statement, so a lot rename is safe. On a collision the
+existing photo at the new key wins and the moved row is deleted, leaving its
+objects as orphans (cheap; a sweep can come later). Deleting the last unit
+removes the owner upload in the data layer (best effort); stock rows stay
+because they are catalog, not the owner's data.
+
+The byte helpers in `web/lib/sealed-images/` (magic-byte sniffing, sharp
+pipeline, HEIC via heic-decode, route plumbing) **duplicate PR #55's
+`web/lib/card-images/`** so this branch does not depend on #55 merging.
+Unify them after #55 merges. The migration is 034 because 033 is reserved
+for #55; 034 needs only 028.
+
+### Sealed photos UI (phase 2)
+
+- **The hover preview uses the main image**, not the 96px thumb scaled up:
+  200px needs ≥ 400px at 2x and the main image (≤ 600px, tens of KB) is
+  already signed for the lightbox, so there is no extra request.
+- **ADD uploads after the units exist.** finalize refuses a key with no
+  unit (`ownsProduct`), and uploading first would orphan the photo if the
+  add then failed validation. So the file is held in the browser and sent
+  after `createSealed` succeeds. A failed photo never rolls back the units
+  (they are real purchases); the drawer turns into LOT EDIT on the photo
+  block with Retry instead.
+- **Photo actions are not form state.** They save immediately and do not
+  make the drawer dirty, so Cancel never offers to "discard" a photo that
+  is already saved. The ADD held file is the exception (it is unsaved).
+- **The drawer read signs the hidden stock too** (`loadSealedPhotos`). The
+  Remove confirm must say whether stock will show, and "Show stock image"
+  must show it without a round trip. Still one read and one signing call;
+  `loadDisplayImages` is unchanged.
+

@@ -4,12 +4,18 @@
 // computes them here so it works whether or not 026 has been applied.
 //
 //   sale profit   = sale.net_cash − Σ acquisition_cost of cards linked by
-//                   cards.sale_transaction_id (a null cost counts as 0 and
-//                   marks the sale "missing cost")
+//                   cards.sale_transaction_id − Σ acquisition_cost of sold
+//                   sealed units linked by sealed_products.sale_transaction_id
+//                   (a null cost counts as 0 and marks the sale "missing
+//                   cost"; a sale with nothing linked is "missing cost")
 //   refund        = its own (negative) net_cash; no cost is credited back
 //   expense       = its own (negative) net_cash; expenses reduce profit
 //   purchases     = never profit; cost reaches profit only through COGS
 //   net profit    = Σ sale profit + Σ refund net_cash + Σ expense net_cash
+//
+// Fees are already inside net_cash (the generated column subtracts
+// platform_fees, shipping_cost and other_cost), so there is no fee math here.
+// The unapplied 026 sale_profit view is card-only; see docs/DECISIONS.md.
 //
 // Trades are not profit events (open question 13.1): a traded-away card has no
 // sale row, so nothing is recognized until something is sold for cash.
@@ -53,6 +59,24 @@ export type Card = {
   sale_transaction_id: number | null;
 };
 
+/**
+ * A sold sealed unit (sealed_products, 028) as profit needs it. Only units
+ * with status 'sold', a sale row and category business count: pc units can
+ * never be sold (pc guard) and are skipped defensively; held / listed /
+ * opened units have no sale and never count.
+ */
+export type SoldSealedUnit = {
+  id: number;
+  product_name: string;
+  status: string;
+  category: string;
+  acquisition_cost: number | null; // cents
+  sale_transaction_id: number | null;
+};
+
+export const countsAsSoldSealed = (u: SoldSealedUnit): boolean =>
+  u.status === "sold" && u.sale_transaction_id != null && u.category !== "pc";
+
 export type Channel = "ebay" | "shows" | "other";
 
 /** 10.1: eBay; card_show / local / lcs = Shows; everything else = other. */
@@ -84,12 +108,18 @@ export type SaleProfit = {
   cogs: number;
   profit: number;
   missingCost: boolean;
-  /** min(category) over linked cards, mirroring the 026 view; null when unlinked. */
+  /**
+   * min(category) over linked cards, mirroring the 026 view, with 'sealed'
+   * added when sealed units are linked (so a sealed-only sale is 'sealed');
+   * null when unlinked.
+   */
   category: CardCategory | null;
   cards: Card[];
+  /** Sold sealed units linked to this sale. */
+  sealed: SoldSealedUnit[];
 };
 
-export function saleProfits(txns: Txn[], cards: Card[]): SaleProfit[] {
+export function saleProfits(txns: Txn[], cards: Card[], sealed: SoldSealedUnit[] = []): SaleProfit[] {
   const bySale = new Map<number, Card[]>();
   for (const c of cards) {
     if (c.sale_transaction_id == null) continue;
@@ -97,15 +127,24 @@ export function saleProfits(txns: Txn[], cards: Card[]): SaleProfit[] {
     list.push(c);
     bySale.set(c.sale_transaction_id, list);
   }
+  const sealedBySale = new Map<number, SoldSealedUnit[]>();
+  for (const u of sealed) {
+    if (!countsAsSoldSealed(u)) continue;
+    const list = sealedBySale.get(u.sale_transaction_id!) ?? [];
+    list.push(u);
+    sealedBySale.set(u.sale_transaction_id!, list);
+  }
   return txns
     .filter((t) => t.type === "sale")
     .map((t) => {
       const linked = bySale.get(t.id) ?? [];
-      const cogs = linked.reduce((s, c) => s + (c.acquisition_cost ?? 0), 0);
-      const missingCost = linked.length === 0 || linked.some((c) => c.acquisition_cost == null);
-      const category = linked.length
-        ? ([...linked.map((c) => c.category)].sort()[0] as CardCategory)
-        : null;
+      const units = sealedBySale.get(t.id) ?? [];
+      const costs = [...linked, ...units].map((x) => x.acquisition_cost);
+      const cogs = costs.reduce<number>((s, c) => s + (c ?? 0), 0);
+      const missingCost = costs.length === 0 || costs.some((c) => c == null);
+      const cats: CardCategory[] = linked.map((c) => c.category);
+      if (units.length) cats.push("sealed");
+      const category = cats.length ? [...cats].sort()[0] : null;
       return {
         txn: t,
         day: t.occurred_on,
@@ -116,6 +155,7 @@ export function saleProfits(txns: Txn[], cards: Card[]): SaleProfit[] {
         missingCost,
         category,
         cards: linked,
+        sealed: units,
       };
     });
 }

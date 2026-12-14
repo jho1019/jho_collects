@@ -21,9 +21,10 @@
  *
  * Contrast (WCAG 2.x, measured by Daisy; spec 4.3):
  *   dark, on board:  ink 15.8, ink-muted 6.5, amber 9.9, pos 11.1, neg 6.7,
- *                    blue 5.7; on-amber on amber 10.1
+ *                    blue 5.7, sealed 7.5; on-amber on amber 10.1
  *   light, on #fff:  ink 17.6, ink-muted 6.1, amber 5.9, pos 5.4, neg 5.5,
- *                    blue 5.7; ink-muted on light page 5.2
+ *                    blue 5.7, sealed 6.4 (#6c3fd1; #b892ff is only 2.4);
+ *                    ink-muted on light page 5.2
  * --color-line, --color-grid and --color-brand-soft are borders/dividers only,
  * never text.
  *
@@ -65,6 +66,7 @@
   --color-blue:       #4c8dff;  /* eBay series, links, net-cash line */
   --color-pos:        #5ce0a1;  /* profit, gains */
   --color-neg:        #ff6b78;  /* loss, refunds, cash out */
+  --color-sealed:     #b892ff;  /* sealed product (violet): tab underline, Sealed segment */
 
   /* chart series */
   --color-series-1:   #4c8dff;  /* eBay / card costs */
@@ -131,6 +133,7 @@
   --color-on-page: #0f1830;   --color-on-amber: #ffffff;
   --color-amber: #8a5a00;     --color-blue: #1f5fd6;
   --color-pos: #0b7a4b;       --color-neg: #c42d3d;
+  --color-sealed: #6c3fd1;
   --color-series-1: #1f5fd6;  --color-series-2: #b57a00;
   --color-series-3: #c42d3d;  --color-series-4: #6f86bd;
   --color-tip: #ffffff;       --color-brand-soft: #9fb1d6;
@@ -148,6 +151,7 @@
     --color-on-page: #0f1830;   --color-on-amber: #ffffff;
     --color-amber: #8a5a00;     --color-blue: #1f5fd6;
     --color-pos: #0b7a4b;       --color-neg: #c42d3d;
+    --color-sealed: #6c3fd1;
     --color-series-1: #1f5fd6;  --color-series-2: #b57a00;
     --color-series-3: #c42d3d;  --color-series-4: #6f86bd;
     --color-tip: #ffffff;       --color-brand-soft: #9fb1d6;
@@ -172,6 +176,7 @@
   --color-on-page: #e9eef8;   --color-on-amber: #171003;
   --color-amber: #f0b429;     --color-blue: #4c8dff;
   --color-pos: #5ce0a1;       --color-neg: #ff6b78;
+  --color-sealed: #b892ff;
   --color-series-1: #4c8dff;  --color-series-2: #f0b429;
   --color-series-3: #ff6b78;  --color-series-4: #9db4e6;
   --color-tip: #121c33;       --color-brand-soft: #3d4f7c;
@@ -191,6 +196,7 @@
     --color-on-page: #e9eef8;   --color-on-amber: #171003;
     --color-amber: #f0b429;     --color-blue: #4c8dff;
     --color-pos: #5ce0a1;       --color-neg: #ff6b78;
+    --color-sealed: #b892ff;
     --color-series-1: #4c8dff;  --color-series-2: #f0b429;
     --color-series-3: #ff6b78;  --color-series-4: #9db4e6;
     --color-tip: #121c33;       --color-brand-soft: #3d4f7c;

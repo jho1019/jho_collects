@@ -161,6 +161,55 @@ a.sb-chip:hover { background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .sb-invfoot b { color: var(--color-ink); font-weight: 600; }
 .sb-invgrow { flex: 1; min-height: 18px; }
+/* Four segments when held sealed exists (Sealed is the 4th, violet). */
+.sb-invsegs.sb-n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sb-invsegs.sb-n4 .sb-invseg b { font-size: clamp(15px, calc((100cqi - 36px) / 4 / 4.3), 26px); }
+
+/* ------------------------------------- sealed · held (sealed spec §2) */
+.sb-slb { padding: 14px 24px; }
+.sb-slh { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
+.sb-slt {
+  font: 700 14px var(--font-display); font-variation-settings: "opsz" 18;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-ink);
+}
+.sb-slu { font: 500 12px var(--font-mono); color: var(--color-ink-muted); }
+.sb-sll {
+  margin-left: auto; font: 600 12px var(--font-mono); color: var(--color-blue);
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 2px;
+}
+.sb-sll:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sb-slbody { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; align-items: end; margin-top: 4px; }
+.sb-slnums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.sb-slnums > div { min-width: 0; }
+.sb-slnums dt {
+  font: 600 11px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.sb-slnums dd {
+  margin: 0; font: 800 32px/1.05 var(--font-display); font-variation-settings: "opsz" 72;
+  letter-spacing: 0.02em; color: var(--color-ink); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.sb-slnums dd.sb-up { color: var(--color-pos); }
+.sb-slnums dd.sb-dn { color: var(--color-neg); }
+.sb-slnums dd.sb-nil { color: var(--color-ink-muted); }
+.sb-slnums dd small { display: block; font: 600 11px var(--font-mono); letter-spacing: 0.04em; margin-top: 1px; }
+.sb-slint { min-width: 0; display: grid; gap: 8px; padding-bottom: 2px; }
+.sb-slbar {
+  display: flex; height: 6px; overflow: hidden; border-radius: 3px; background: var(--color-cell);
+}
+.sb-slbar i { display: block; height: 100%; }
+.sb-slbar i + i { box-shadow: inset 1px 0 0 var(--color-board); }
+.sb-slleg {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-ink-muted); font-variant-numeric: tabular-nums;
+}
+.sb-slleg i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.sb-slleg .sb-chip { font-size: 11px; text-transform: none; letter-spacing: 0; }
+/* Keys wrap between each other (never clipped); a key itself stays whole. */
+.sb-slkeys { min-width: 0; white-space: normal; }
+.sb-slkeys > span { white-space: nowrap; }
+
 /* Selling breakdown (popover and sheet share it) */
 table.sb-bdt { width: 100%; border-collapse: collapse; font: 500 12.5px var(--font-mono); }
 .sb-bdt th {
@@ -367,6 +416,17 @@ table.sb-ls { width: 100%; border-collapse: separate; border-spacing: 3px; }
   .sb-lsb .sb-seg button { flex: 1; text-align: center; padding: 12px 0; }
   .sb-heroSpark { flex: none; height: 64px; min-height: 0; }
   .sb-ban { flex-direction: column; align-items: flex-start; gap: 8px; }
+  /* 390: four inventory segments go 2x2 */
+  .sb-invsegs.sb-n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sb-invsegs.sb-n4 .sb-invseg b { font-size: clamp(17px, calc((100cqi - 8px) / 2 / 4.3), 22px); }
+  /* Sealed board: header one line, 3-col numbers 22px / 10px labels, bar + chip full width below */
+  .sb-slb { padding: 12px 14px; }
+  .sb-slh { gap: 8px; }
+  .sb-slbody { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .sb-slnums { gap: 8px; }
+  .sb-slnums dt { font-size: 10px; letter-spacing: 0.1em; }
+  .sb-slnums dd { font-size: 22px; }
+  .sb-slnums dd small { font-size: 10px; }
 }
 
 .sb-cum { height: 300px; }

@@ -29,6 +29,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `031_comps_history.sql` | `031_comps_history` (20261128152523) | Applied in prod on 2026-11-28. Comps history (PR #51). |
 | `032_comps_source_cardladder.sql` | not applied | Allows `comps_history.source = 'cardladder'` and backfills ids 11–20. Needs 031. Do not apply without Johnny's go-ahead. |
 | `033_card_images.sql` | not applied | Card photos: `card_images`, `put_card_image`, `swap_card_image_sides`, `card_primary_images`; bucket DELETE policy and 15 MiB limit. Needs 031 (and 019/020). Does not need 026 or 032. Do not apply without Johnny's go-ahead. |
+| `034_sealed_images.sql` | not applied in prod | Sealed product photos: `sealed_product_key()`, `sealed_products.product_key` / `hide_stock_image`, `sealed_images`, `put_sealed_image()`, rename re-key trigger, `sealed_display_images`, private `sealed-images` bucket. Needs only 028 (not 029–033). Applied to the LOCAL stack only (twice, idempotent). Apply with `apply_migration`, name `034_sealed_images`. Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 

@@ -11,16 +11,15 @@ import {
   useTransition,
 } from "react";
 import BottomSheet from "@/components/BottomSheet";
+import LocationPicker from "@/components/LocationPicker";
 import type { Card } from "@/components/CardInventory";
-import { addLocation, updateCard } from "@/app/(app)/inventory/actions";
+import { updateCard } from "@/app/(app)/inventory/actions";
 import {
   DETAIL_FIELDS,
   FORM_ERROR,
   GRADER_SUGGESTIONS,
   PC_STATUS_REASON,
   buildPatch,
-  cleanLocationName,
-  findSpot,
   formFromCard,
   pacificToday,
   validateCardPatch,
@@ -117,7 +116,6 @@ function Drawer({
 }
 
 // ---------------------------------------------------------------- editor
-const ADD_SPOT = "__add_spot__";
 const LABEL = "mb-1 block font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ink-muted";
 const GROUP = "font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-amber";
 const MISSING_FIELDS: readonly EditableField[] = [
@@ -155,12 +153,6 @@ export default function CardEditor({
   const [confirming, setConfirming] = useState(false);
   const [toast, setToast] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-
-  const [spots, setSpots] = useState<string[]>(() => [...locations]);
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [spotError, setSpotError] = useState<string | null>(null);
-  const [spotPending, setSpotPending] = useState(false);
 
   const patch = useMemo(() => buildPatch(saved, values), [saved, values]);
   const dirty = Object.keys(patch).length > 0;
@@ -232,40 +224,6 @@ export default function CardEditor({
       setToast(true);
       onSaved(res.card);
     });
-  }
-
-  async function confirmSpot() {
-    const clean = cleanLocationName(draft);
-    if (!clean.ok) {
-      setSpotError(clean.error);
-      return;
-    }
-    const existing = findSpot(spots, clean.name);
-    if (existing) {
-      // Already a spot: select it; still persist it in case it only came
-      // from the distinct-locations fallback.
-      set("location", existing);
-      setAdding(false);
-      setSpotError(null);
-      void addLocation(existing);
-      return;
-    }
-    setSpotPending(true);
-    const res = await addLocation(clean.name);
-    setSpotPending(false);
-    if (!res.ok) {
-      setSpotError(res.error);
-      return;
-    }
-    const name = findSpot(spots, res.name) ?? res.name;
-    setSpots((prev) =>
-      findSpot(prev, name)
-        ? prev
-        : [...prev, name].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
-    );
-    set("location", name);
-    setAdding(false);
-    setSpotError(null);
   }
 
   // ---- field helpers
@@ -354,9 +312,6 @@ export default function CardEditor({
     [saved.year, saved.set_name, saved.card_number && `#${saved.card_number}`, saved.parallel]
       .filter(Boolean)
       .join(" · ") || "No set details";
-
-  const locationValue = values.location;
-  const locationKnown = locationValue === "" || spots.includes(locationValue);
 
   const footerPos = isDesktop
     ? "bottom-0 pb-3.5"
@@ -502,90 +457,14 @@ export default function CardEditor({
               <label htmlFor={fid("location")} className={LABEL}>
                 Location
               </label>
-              {adding ? (
-                <div className="flex items-center gap-2">
-                  <input
-                    id={fid("location")}
-                    type="text"
-                    autoFocus
-                    autoComplete="off"
-                    maxLength={80}
-                    value={draft}
-                    placeholder="New spot, e.g. Binder A"
-                    onChange={(e) => {
-                      setDraft(e.target.value);
-                      setSpotError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void confirmSpot();
-                      } else if (e.key === "Escape") {
-                        // Cancel the add only; don't close the sheet / drawer.
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setAdding(false);
-                        setSpotError(null);
-                      }
-                    }}
-                    className="field min-w-0 flex-1"
-                    aria-invalid={spotError ? true : undefined}
-                    aria-describedby={spotError ? `${fid("location")}-spot-err` : undefined}
-                  />
-                  <div className="seg" role="group" aria-label="New spot">
-                    <button
-                      type="button"
-                      aria-label="Add spot"
-                      disabled={spotPending}
-                      onClick={() => void confirmSpot()}
-                      className="min-h-11 min-w-11"
-                    >
-                      ✓
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Cancel adding spot"
-                      onClick={() => {
-                        setAdding(false);
-                        setSpotError(null);
-                      }}
-                      className="min-h-11 min-w-11"
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <select
-                  id={fid("location")}
-                  value={locationValue}
-                  onChange={(e) => {
-                    if (e.target.value === ADD_SPOT) {
-                      setDraft("");
-                      setSpotError(null);
-                      setAdding(true);
-                    } else {
-                      set("location", e.target.value);
-                    }
-                  }}
-                  className="field min-h-11 w-full"
-                  {...errProps("location")}
-                >
-                  <option value="">(none)</option>
-                  {!locationKnown && <option value={locationValue}>{locationValue}</option>}
-                  {spots.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                  <option value={ADD_SPOT}>+ Add spot</option>
-                </select>
-              )}
-              {spotError && (
-                <p id={`${fid("location")}-spot-err`} className="mt-1 text-[11.5px] text-neg">
-                  {spotError}
-                </p>
-              )}
+              <LocationPicker
+                id={fid("location")}
+                value={values.location}
+                locations={locations}
+                onChange={(name) => set("location", name)}
+                invalid={!!errors.location}
+                describedBy={errors.location ? `${fid("location")}-err` : undefined}
+              />
               {errLine("location")}
             </div>
             <div>

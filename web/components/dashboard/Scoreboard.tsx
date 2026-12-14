@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useOptimistic, useSyncExternalStore, useTransition } from "react";
 import type { InventoryBoardModel } from "@/lib/dashboard/inventoryBoard";
+import type { SealedBoardModel } from "@/lib/dashboard/sealedBoard";
 import type { Scoreboard as Model } from "@/lib/dashboard/model";
 import { RANGE_LABEL, type RangeKey } from "@/lib/dashboard/range";
 import { money, moneyAria, pct, tone } from "@/lib/dashboard/format";
@@ -15,6 +16,7 @@ import GoalRing from "./GoalRing";
 import InventoryBoard from "./InventoryBoard";
 import LineScore from "./LineScore";
 import ProfitBars from "./ProfitBars";
+import SealedBoard from "./SealedBoard";
 import RangeControl from "./RangeControl";
 import Spark from "./Spark";
 
@@ -43,6 +45,7 @@ export default function Scoreboard({
   failed,
   inventory = null,
   inventoryFailed = false,
+  sealed = null,
 }: {
   model: Model | null;
   range: RangeKey;
@@ -50,6 +53,8 @@ export default function Scoreboard({
   /** Inventory + PC board (spec 18); loaded separately, null on failure. */
   inventory?: InventoryBoardModel | null;
   inventoryFailed?: boolean;
+  /** SEALED · HELD board; null = hidden (no held units, or sealed failed to load). */
+  sealed?: SealedBoardModel | null;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -98,12 +103,15 @@ export default function Scoreboard({
 
   // Today's inventory snapshot, independent of the scoreboard load.
   const invBoard = <InventoryBoard model={inventory} failed={inventoryFailed || !inventory} />;
+  // Directly under the Inventory board, full width; hidden with no held units.
+  const sealedBoard = sealed && sealed.units > 0 ? <SealedBoard model={sealed} /> : null;
 
   if (!m) {
     return (
       <main className="sb-page">
         {errorBanner}
         {inventory && <div className="sb-herorow">{invBoard}</div>}
+        {sealedBoard}
       </main>
     );
   }
@@ -272,6 +280,9 @@ export default function Scoreboard({
         </section>
         {invBoard}
       </div>
+
+      {/* --------------------------------- sealed · held (sealed spec §2) */}
+      {sealedBoard}
 
       {/* ------------------------------------------- line score (own board) */}
       <section className="board sb-board hero sb-lsb" aria-label={`Line score, profit by ${unit}`}>

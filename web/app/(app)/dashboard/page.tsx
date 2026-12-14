@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Scoreboard from "@/components/dashboard/Scoreboard";
 import { todayPT } from "@/lib/dashboard/dates";
 import { buildInventoryBoard, type InventoryBoardModel } from "@/lib/dashboard/inventoryBoard";
-import { loadInventoryBoard, loadScoreboardData } from "@/lib/dashboard/load";
+import { loadInventoryBoard, loadScoreboardData, loadSealedBoard } from "@/lib/dashboard/load";
+import { buildSealedBoard, type SealedBoardModel, type SealedBoardUnit } from "@/lib/dashboard/sealedBoard";
 import { buildScoreboard, type Scoreboard as Model } from "@/lib/dashboard/model";
 import { parseRange } from "@/lib/dashboard/range";
 import { createClient } from "@/lib/supabase/server";
@@ -20,6 +21,9 @@ export const dynamic = "force-dynamic";
 // current Pacific calendar month. The Inventory + PC board is today's
 // snapshot (cards + bulk_lots) and loads in its own try/catch, so a failure
 // there shows a retry inside that board and never breaks the rest.
+// Held sealed (sealed_products) loads in a third try/catch: it feeds the
+// SEALED · HELD board and the Sealed slice of the Inventory total. If it
+// fails (or the table is unreadable), both simply render without sealed.
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -29,7 +33,7 @@ export default async function DashboardPage({
 
   // A client failure falls through to both catches below, as before.
   const client = createClient();
-  const [model, inventory] = await Promise.all([
+  const [model, inventoryData, sealedUnits] = await Promise.all([
     (async (): Promise<Model | null> => {
       try {
         const data = await loadScoreboardData(await client);
@@ -41,16 +45,41 @@ export default async function DashboardPage({
       }
     })(),
     // Separate try/catch: a board failure never breaks the scoreboard.
-    (async (): Promise<InventoryBoardModel | null> => {
+    (async () => {
       try {
-        const { cards, bulkLots } = await loadInventoryBoard(await client);
-        return buildInventoryBoard(cards, bulkLots);
+        return await loadInventoryBoard(await client);
       } catch (err) {
         console.error("dashboard: inventory board failed:", err instanceof Error ? err.message : "unknown error");
         return null;
       }
     })(),
+    // Separate again: a sealed failure never breaks the board or the page.
+    (async (): Promise<SealedBoardUnit[] | null> => {
+      try {
+        return await loadSealedBoard(await client);
+      } catch (err) {
+        console.error("dashboard: sealed failed:", err instanceof Error ? err.message : "unknown error");
+        return null;
+      }
+    })(),
   ]);
+
+  let inventory: InventoryBoardModel | null = null;
+  if (inventoryData) {
+    try {
+      inventory = buildInventoryBoard(inventoryData.cards, inventoryData.bulkLots, sealedUnits ?? []);
+    } catch (err) {
+      console.error("dashboard: inventory board failed:", err instanceof Error ? err.message : "unknown error");
+    }
+  }
+  // Hidden entirely when there are no held units (or sealed failed to load).
+  let sealed: SealedBoardModel | null = null;
+  try {
+    const built = sealedUnits ? buildSealedBoard(sealedUnits) : null;
+    sealed = built && built.units > 0 ? built : null;
+  } catch (err) {
+    console.error("dashboard: sealed failed:", err instanceof Error ? err.message : "unknown error");
+  }
 
   return (
     <Scoreboard
@@ -59,6 +88,7 @@ export default async function DashboardPage({
       failed={model == null}
       inventory={inventory}
       inventoryFailed={inventory == null}
+      sealed={sealed}
     />
   );
 }
