@@ -11,7 +11,8 @@
     "test:live": "EBAY_LIVE=1 vitest run live --silent=false",
     "test:watch": "vitest",
     "inventory:import": "tsx scripts/cdp-inventory-import.ts",
-    "ebay:listings-sync": "node scripts/ebay-listings-sync.mjs"
+    "ebay:listings-sync": "node scripts/ebay-listings-sync.mjs",
+    "ebay:execute": "tsx --conditions=react-server scripts/ebay-listing-execute.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.6",

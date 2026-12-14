@@ -191,10 +191,27 @@ describe("no route approves or executes a listing action; nothing builds an eBay
   const libSrc = files(join(WEB, "lib"), (f) => /\.(ts|mts|mjs)$/.test(f));
   const all = [...routes, ...libSrc, ...files(join(WEB, "scripts"), (f) => /\.(ts|mjs)$/.test(f))];
   const read = (p: string) => readFileSync(p, "utf8");
+  // The ONE executor (schema/035, card create + publish): server-side module,
+  // its Supabase/eBay wiring, and the CLI. Never reachable from a route.
+  const EXECUTOR = new Set([
+    join(WEB, "lib", "ebay-api", "listing-actions", "create-executor.ts"),
+    join(WEB, "lib", "ebay-api", "listing-actions", "executor-repo.ts"),
+    join(WEB, "scripts", "ebay-listing-execute.ts"),
+  ]);
+  const notExecutor = (p: string) => !EXECUTOR.has(p);
+
+  it("only the executor modules claim / finish listing actions; no route imports them", () => {
+    const IMPORTS_EXECUTOR = /(from|import\()\s*["'][^"']*(create-executor|executor-repo|ebay-listing-execute)["']/;
+    for (const p of [...routes, ...libSrc.filter(notExecutor)]) expect(read(p), relative(WEB, p)).not.toMatch(IMPORTS_EXECUTOR);
+    // The create path has no publish call: publishOffer appears only in the publish half and the wiring.
+    const exec = read(join(WEB, "lib", "ebay-api", "listing-actions", "create-executor.ts"));
+    const createFn = exec.slice(exec.indexOf("export async function executeCreate"), exec.indexOf("export async function executePublish"));
+    expect(createFn).not.toMatch(/publishOffer|bulkPublishOffers|\/publish/);
+  });
 
   it("no source sets a listing action to approved / executing / succeeded / failed, or calls the executor functions", () => {
     const bad: string[] = [];
-    for (const p of all) {
+    for (const p of all.filter(notExecutor)) {
       const s = read(p);
       if (/listing_action_(claim|finish)/.test(s)) bad.push(`${relative(WEB, p)}: executor function`);
       // Only files that touch the queue: price.ts' own price_changes audit rows legitimately say "succeeded".
@@ -212,14 +229,14 @@ describe("no route approves or executes a listing action; nothing builds an eBay
 
   it("the new phase-1 modules import nothing that writes to eBay", () => {
     const newMods = [
-      ...files(join(WEB, "lib", "ebay-api", "listing-actions"), (f) => f.endsWith(".ts")),
+      ...files(join(WEB, "lib", "ebay-api", "listing-actions"), (f) => f.endsWith(".ts")).filter(notExecutor),
       ...files(join(WEB, "lib", "ebay-api", "listing-sync"), (f) => f.endsWith(".ts")),
       join(API_DIR, "actions", "route.ts"), join(API_DIR, "listings", "sync", "route.ts"), join(API_DIR, "listings", "synced", "route.ts"),
     ];
     const WRITERS = /\b(withdrawOffer|updateOfferPrice|updatePrice|endListing|bulkCreateOffers|bulkPublishOffers|createOrReplaceInventoryItems|importCdp|runImport)\b|from\s+["'][^"']*\/(cdp\/import|inventory)["']/;
     expect(newMods.filter((p) => WRITERS.test(read(p))).map((p) => relative(WEB, p))).toEqual([]);
     // The propose path has no network client at all.
-    for (const p of [...files(join(WEB, "lib", "ebay-api", "listing-actions"), (f) => f.endsWith(".ts")), join(API_DIR, "actions", "route.ts")]) {
+    for (const p of [...files(join(WEB, "lib", "ebay-api", "listing-actions"), (f) => f.endsWith(".ts")).filter(notExecutor), join(API_DIR, "actions", "route.ts")]) {
       expect(read(p), relative(WEB, p)).not.toMatch(/\bfetch\(|EbayRest|ebayContext|userToken/);
     }
   });

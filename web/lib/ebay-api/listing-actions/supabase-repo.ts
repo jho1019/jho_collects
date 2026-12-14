@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EbayEnvironment, Env } from "../config";
+import { CARD_LISTING_COLUMNS, PRIMARY_IMAGE_COLUMNS, type CardForListing, type PrimaryImageRow } from "../card-listing/builder";
 import { ApiError } from "../errors";
 import { money2 } from "../money";
 import { resolveOwnerUserId } from "../store";
@@ -25,7 +26,7 @@ function chunks<T>(xs: T[]): T[][] {
 }
 
 export const ACTION_STATUSES = ["proposed", "approved", "rejected", "cancelled", "executing", "succeeded", "failed", "blocked"] as const;
-export const ACTION_KINDS = ["end", "reprice", "relist", "create"] as const;
+export const ACTION_KINDS = ["end", "reprice", "relist", "create", "publish"] as const;
 
 const ACTION_COLS =
   "id, environment, action, listing_id, offer_id, sku, card_id, params, reason, proposed_by, batch_id, status, preview, approved_by, approval_ref, approved_at, decided_note, decided_at, executed_at, attempts, http_status, result, error, created_at, updated_at";
@@ -88,28 +89,55 @@ export function supabaseActionsRepo(db: SupabaseClient, env: Env = process.env):
     },
 
     async openActions(environment, q) {
-      const out = new Map<number, { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null }>();
-      for (const [col, vals] of [["listing_id", q.listingIds], ["offer_id", q.offerIds], ["sku", q.skus]] as const) {
-        for (const part of chunks(vals)) {
-          const { data, error } = await db.from("listing_actions").select("id, action, listing_id, offer_id, sku")
+      type Open = { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null; card_id: number | null };
+      const out = new Map<number, Open>();
+      const cols = [["listing_id", q.listingIds], ["offer_id", q.offerIds], ["sku", q.skus], ["card_id", q.cardIds ?? []]] as const;
+      for (const [col, vals] of cols) {
+        for (const part of chunks<string | number>([...vals])) {
+          const { data, error } = await db.from("listing_actions").select("id, action, listing_id, offer_id, sku, card_id")
             .eq("environment", environment).in("status", [...OPEN_STATUSES]).in(col, part);
           if (error) throw dbError("read open actions", error);
-          for (const a of (data ?? []) as { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null }[]) out.set(a.id, a);
+          for (const a of (data ?? []) as Open[]) out.set(a.id, a);
         }
       }
       return [...out.values()];
+    },
+
+    async listingData(owner, cardIds) {
+      const warnings: string[] = [];
+      if (!cardIds.length) return { cards: [], images: [], warnings };
+      const { data, error } = await db.from("cards").select(CARD_LISTING_COLUMNS).eq("user_id", owner).in("id", cardIds);
+      if (error) throw dbError("read cards for listing", error);
+      const img = await db.from("card_primary_images").select(PRIMARY_IMAGE_COLUMNS).eq("user_id", owner).in("card_id", cardIds);
+      if (img.error) {
+        // Before schema/033 is applied the view does not exist: preview with 0 photos.
+        console.error("[ebay-api] card_primary_images read failed:", img.error.message);
+        warnings.push("card photos could not be read (is schema/033 card_images applied?); photo count shown as 0");
+      }
+      return {
+        cards: (data ?? []) as unknown as CardForListing[],
+        images: img.error ? [] : ((img.data ?? []) as unknown as PrimaryImageRow[]),
+        warnings,
+      };
+    },
+
+    async config(environment) {
+      const { data, error } = await db.from("ebay_config").select("key, value").eq("environment", environment);
+      if (error) throw dbError("read ebay_config", error);
+      return Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value]));
     },
 
     // One bulk INSERT. If any row is refused (a race on the open-action
     // index, a DB-side PC hit), fall back to one INSERT per row so each item
     // gets its own outcome.
     async insert(rows: ActionInsert[]) {
-      const { data, error } = await db.from("listing_actions").insert(rows).select("id, action, listing_id, offer_id, sku");
+      const { data, error } = await db.from("listing_actions").insert(rows).select("id, action, listing_id, offer_id, sku, card_id");
       if (!error) {
-        const ids = new Map(((data ?? []) as { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null }[])
-          .map((d) => [`${d.action}|${d.listing_id ?? d.offer_id ?? d.sku}`, d.id]));
+        type Key = { action: string; listing_id: string | null; offer_id: string | null; sku: string | null; card_id: number | null };
+        const key = (d: Key) => `${d.action}|${d.listing_id ?? d.offer_id ?? d.sku ?? `card:${d.card_id}`}`;
+        const ids = new Map(((data ?? []) as (Key & { id: number })[]).map((d) => [key(d), d.id]));
         return rows.map((r): InsertOutcome => {
-          const id = ids.get(`${r.action}|${r.listing_id ?? r.offer_id ?? r.sku}`);
+          const id = ids.get(key(r));
           return id !== undefined ? { ok: true, id } : { ok: false, kind: "invalid", message: "insert returned no id" };
         });
       }

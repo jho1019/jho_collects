@@ -176,3 +176,14 @@ export async function withdrawOffer(rest: EbayRest, offerId: string): Promise<{ 
   });
   return { listingId: r?.listingId };
 }
+
+/**
+ * POST /sell/inventory/v1/offer/{offerId}/publish — makes the offer a live
+ * listing. Only the publish executor (listing-actions/create-executor.ts,
+ * a separately approved 'publish' action) calls this; the create path never does.
+ */
+export async function publishOffer(rest: EbayRest, offerId: string): Promise<{ listingId?: string; warnings: string[] }> {
+  const r = await rest.call<{ listingId?: string; warnings?: EbayErrorItem[] }>(
+    "POST", `/sell/inventory/v1/offer/${assertOfferId(offerId)}/publish`, { context: "publish offer" });
+  return { listingId: r?.listingId, warnings: errorText(r?.warnings) };
+}

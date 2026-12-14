@@ -26,6 +26,7 @@ that changes anything on eBay.**
 10. [Phased plan](#10-phased-plan)
 11. [The first job: 133 takedowns](#11-the-first-job-133-takedowns)
 12. [Open questions for Johnny](#12-open-questions-for-johnny)
+13. [Creating listings from cards (create + publish)](#13-creating-listings-from-cards-create--publish)
 
 ## 1. Goal, non-goals, who uses it
 
@@ -473,3 +474,56 @@ Flow:
 6. Phase 2's first live call: one `EndItems` for one $1 listing, you check
    Seller Hub, then the batch. OK?
 7. Re-consent for `sell.analytics.readonly` (views) now, or later?
+
+## 13. Creating listings from cards (create + publish)
+
+Needs schema/033 (card photos) and **035** (`publish`, create price check,
+`listing_events` create/publish, `ebay_listing_images`). Neither is applied
+in prod yet. Code: `web/lib/ebay-api/card-listing/builder.ts` (pure
+card -> payloads), `listing-actions/propose.ts` (proposals),
+`listing-actions/create-executor.ts` (executor), CLI
+`web/scripts/ebay-listing-execute.ts`.
+
+1. **Propose.** Bowser Jr. sends
+   `POST /api/ebay/actions {"actions": [{"action": "create", "card_id": 113, "reason": "...", "params": {"price": "12.50"}}]}`.
+   `card_id` only (no listing id, offer id or SKU). `params.price` is required
+   and is the only price ever listed: `est_value` / `list_price` are never
+   read. Ungraded cards also need `params.card_condition` (never defaulted).
+   pc cards are blocked; one open create per card. The result has
+   `preview.create` (title, aspects, condition, policies, photo count, the
+   exact payloads) and **`preview_text`**, which Bowser Jr. pastes into chat.
+   `cards.sku` is **not** written: if it is null the preview shows
+   `card-<id>` labelled "generated", and it is saved only when the create
+   executes. Card-data problems (no sport, unmappable grade) make the item
+   `invalid` (`card_not_listable`); missing policies or a missing front photo
+   are listed under "Blocks execution" but the proposal is still made.
+2. **Approve.** Unchanged: status `approved`, `approved_by = 'johnny'`,
+   `approval_ref` = Johnny's message.
+3. **Execute (unpublished).** `npx tsx scripts/ebay-listing-execute.ts --action-id N`
+   is a **dry run** (default): reads the DB, makes no eBay call and no write,
+   works on a proposed row and labels its approval, and prints the exact
+   payloads (image URLs are placeholders) plus the bucket paths it would
+   upload. `npm run ebay:execute -- --action-id N --execute` is the real run:
+   it refuses unless approved by johnny with a ref, and refuses before
+   claiming if the listing can't be built (for example missing policy ids,
+   which come only from env / `ebay_config` and are never auto-picked). It
+   then claims the row, sets `cards.sku` (only while it is null), uploads front
+   and back through the Media API `createImageFromFile` (bytes from the
+   private bucket; the URLs are remembered in `ebay_listing_images` by
+   sha256), `PUT`s the inventory item, looks up offers by SKU and reuses one if
+   it exists, otherwise `POST`s one. Then it **stops**: the offer stays
+   unpublished. It records `ebay_listings` (unpublished), `listing_events`
+   (create) and finishes the row with `{sku, offer_id, image_urls}`. Re-running
+   a succeeded create sends nothing. A run that died leaves the row
+   `executing`; `--resume` continues it.
+4. **Johnny checks the offer in Seller Hub.**
+5. **Publish** is a separate action: propose `{"action": "publish", "card_id": N}`,
+   which needs **its own** approval, with an `approval_ref` different from
+   the create's. The executor refuses a publish with no succeeded create, no
+   approval, or a reused ref. It calls `POST /offer/{offerId}/publish`, marks
+   `ebay_listings` published and the card `listed` (ebay, list price,
+   listed on), and logs `listing_events` (publish).
+
+The Media API host, part name and response shape
+(`apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file`) are
+from eBay's docs and haven't been checked against a live call yet.

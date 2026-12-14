@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROPOSE_MAX, proposeActions, proposerFrom } from "../listing-actions/propose";
+import { CARD_113, IMAGES_113 } from "./fixtures/card-113";
 import { supabaseActionsRepo } from "../listing-actions/supabase-repo";
 import { fakeSupabase, type FakeOptions, type Row } from "./fake-supabase";
 
@@ -149,7 +150,7 @@ describe("proposeActions", () => {
     ] });
     const codes = out.results.map((r) => (r.status === "invalid" ? r.error.code : r.status));
     expect(codes).toEqual([
-      "unknown_field", "unknown_field", "unsupported_action", "unsupported_action", "invalid_action", "missing_target",
+      "unknown_field", "unknown_field", "unsupported_action", "invalid_target", "invalid_action", "missing_target",
       "invalid_listing_id", "invalid_reason", "invalid_params", "invalid_price", "invalid_price", "invalid_price",
       "invalid_params", "invalid_sku", "invalid_card_id", "invalid_item",
     ]);
@@ -174,6 +175,104 @@ describe("proposeActions", () => {
     expect(out.summary.created).toBe(133);
     expect(new Set(f.tables.listing_actions.map((r) => r.batch_id))).toEqual(new Set(["22222222-2222-4222-8222-222222222222"]));
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("proposeActions — create (card -> new listing)", () => {
+  // TEST PRICE — a placeholder, NOT the real listing price for card 113.
+  const TEST_PRICE = "1.23";
+
+  function createSeed(): Record<string, Row[]> {
+    const t = seed();
+    t.cards.push({ ...CARD_113, user_id: OWNER });
+    t.cards.push({ ...CARD_113, id: 114, sku: null, title: "pc manning", category: "pc", user_id: OWNER });
+    t.cards.push({ ...CARD_113, id: 115, sport: null, title: "no sport", user_id: OWNER });
+    t.card_primary_images = IMAGES_113.map((i) => ({ ...i, user_id: OWNER }));
+    t.ebay_config = [
+      { environment: "production", key: "payment_policy_id", value: "222" },
+      { environment: "production", key: "return_policy_id", value: "333" },
+      { environment: "sandbox", key: "fulfillment_policy_id", value: "999" },
+    ];
+    return t;
+  }
+
+  it("accepts a create for a card: proposed, preview with payloads + preview_text, sku NOT persisted, no eBay", async () => {
+    const { f, fetchSpy, deps } = setup(createSeed());
+    const out = await proposeActions({ ...deps, env: { EBAY_MERCHANT_LOCATION_KEY: "home" } }, { actions: [
+      { action: "create", card_id: 113, reason: "list the Manning", params: { price: TEST_PRICE } },
+    ] });
+    expect(out.summary).toEqual({ received: 1, created: 1, duplicate: 0, blocked_by_pc: 0, invalid: 0 });
+    const row = f.tables.listing_actions[0];
+    expect(row).toMatchObject({ action: "create", status: "proposed", card_id: 113, sku: null, listing_id: null, offer_id: null,
+      params: { price: "1.23" } });
+    const res = out.results[0] as unknown as { id: number; preview_text: string; preview: Record<string, unknown> & { create: Record<string, unknown>; flags: string[] } };
+    expect(res.preview.create).toMatchObject({
+      sku: "card-113", sku_source: "generated", title: "1998 Bowman Chrome #1 Peyton Manning PSA 10", price: "1.23", photo_count: 2,
+      policies: [
+        { name: "fulfillment", id: null, source: "unset" }, { name: "payment", id: "222", source: "config" },
+        { name: "return", id: "333", source: "config" }, { name: "location", id: "home", source: "env" },
+      ],
+      errors: [expect.objectContaining({ code: "missing_config", missing: ["fulfillment"] })],
+      payloads: { offer: { pricingSummary: { price: { value: "1.23", currency: "USD" } }, categoryId: "261328" } },
+    });
+    expect(res.preview.flags).toEqual(expect.arrayContaining(["missing_config", "sku_generated_at_execution"]));
+    expect(res.preview_text).toMatch(new RegExp(`^eBay CREATE proposal #${res.id} `));
+    expect(res.preview_text).toContain("fulfillment: MISSING");
+    expect(res.preview_text).toContain("generated; written to cards.sku only when the create executes");
+    expect(res.preview.preview_text).toContain("Photos:    2");
+    expect(JSON.stringify(row.preview).length).toBeLessThan(14_000);
+    // cards.sku untouched; only listing_actions written.
+    expect(f.tables.cards.find((c) => c.id === 113)!.sku).toBeNull();
+    expect(f.writes.map((w) => `${w.op}:${w.table}`)).toEqual(["insert:listing_actions"]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("requires and validates params.price; takes card_id only", async () => {
+    const { f, deps } = setup(createSeed());
+    const out = await proposeActions(deps, { actions: [
+      { action: "create", card_id: 113, reason: "r" },
+      { action: "create", card_id: 113, reason: "r", params: { price: "0" } },
+      { action: "create", card_id: 113, reason: "r", params: { price: "1.234" } },
+      { action: "create", card_id: 113, reason: "r", params: { price: TEST_PRICE, est_value: "800" } },
+      { action: "create", reason: "r", params: { price: TEST_PRICE } },
+      { action: "create", card_id: 113, listing_id: "1", reason: "r", params: { price: TEST_PRICE } },
+      { action: "create", card_id: 999, reason: "r", params: { price: TEST_PRICE } },
+      { action: "create", card_id: 115, reason: "r", params: { price: TEST_PRICE } },
+      { action: "publish", card_id: 113, reason: "r", params: { price: TEST_PRICE } },
+    ] });
+    expect(out.results.map((r) => (r.status === "invalid" ? r.error.code : r.status))).toEqual([
+      "invalid_params", "invalid_price", "invalid_price", "invalid_params", "invalid_card_id", "invalid_target",
+      "card_not_found", "card_not_listable", "invalid_params",
+    ]);
+    expect((out.results[7] as { error: { message: string } }).error.message).toMatch(/no sport/);
+    expect(f.tables.listing_actions).toHaveLength(0);
+  });
+
+  it("blocks a pc card", async () => {
+    const { f, deps } = setup(createSeed());
+    const out = await proposeActions(deps, { actions: [
+      { action: "create", card_id: 114, reason: "r", params: { price: TEST_PRICE } },
+      { action: "publish", card_id: 114, reason: "r" },
+    ] });
+    expect(out.results.map((r) => r.status)).toEqual(["blocked_by_pc", "blocked_by_pc"]);
+    expect(f.tables.listing_actions).toHaveLength(0);
+  });
+
+  it("dedupes open creates per card (open in the DB, or twice in one request); a terminal one does not block", async () => {
+    const t = createSeed();
+    t.listing_actions.push({ id: 50, environment: "production", action: "create", listing_id: null, offer_id: null, sku: null, card_id: 113, status: "approved" });
+    const { f, deps } = setup(t);
+    const out = await proposeActions(deps, { actions: [{ action: "create", card_id: 113, reason: "r", params: { price: TEST_PRICE } }] });
+    expect(out.results[0]).toMatchObject({ status: "duplicate", existing_id: 50 });
+
+    t.listing_actions[0].status = "failed";
+    const again = await proposeActions(deps, { actions: [
+      { action: "create", card_id: 113, reason: "r", params: { price: TEST_PRICE } },
+      { action: "create", card_id: 113, reason: "r", params: { price: "2.00" } },
+      { action: "publish", card_id: 113, reason: "second OK" },
+    ] });
+    expect(again.results.map((r) => r.status)).toEqual(["created", "duplicate", "created"]);
+    expect(f.tables.listing_actions.filter((r) => r.status === "proposed").map((r) => r.action)).toEqual(["create", "publish"]);
   });
 });
 

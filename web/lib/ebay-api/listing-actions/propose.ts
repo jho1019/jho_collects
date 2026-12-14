@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { EbayEnvironment } from "../config";
+import type { EbayEnvironment, Env } from "../config";
+import {
+  buildCardListing, CARD_DATA_ERRORS, type CardForListing, type CardListing, type PrimaryImageRow,
+} from "../card-listing/builder";
+import { previewText, type PolicyLine } from "../card-listing/preview";
 import { ApiError } from "../errors";
 import { parsePrice } from "../money";
 import { assertSku } from "../offers";
+import { resolvePolicies, type ResolvedPolicies } from "../policies";
 import { parseReason } from "../price";
 
 // Propose listing actions (schema/030 listing_actions). This module NEVER
@@ -11,11 +16,20 @@ import { parseReason } from "../price";
 // the owner's cards, builds a preview of what the phase-2 executor WOULD do,
 // and inserts rows as 'proposed'. Approval happens in Bowser Jr.'s chat and is
 // recorded by a connector UPDATE; execution is phase 2. Neither is here.
+//
+// create (card -> new eBay listing): targets a card_id only, carries the
+// proposed price in params.price, and previews the exact payloads from
+// card-listing/builder.ts plus a plain-text `preview_text` for chat. It never
+// writes cards.sku: the generated "card-<id>" is persisted only when the
+// create executes (create-executor.ts). publish: a SEPARATE action on the same
+// card, needing its own approval; the create executor never publishes.
 
 export const PROPOSE_MAX = 200;
-/** Phase 1 accepts end and reprice. relist / create wait for phase 4 (fulfillment policy). */
-export const PROPOSABLE_ACTIONS = ["end", "reprice"] as const;
+/** end and reprice (phase 1), create and publish (card listings, schema/035). relist is not proposable yet. */
+export const PROPOSABLE_ACTIONS = ["end", "reprice", "create", "publish"] as const;
 export type ProposableAction = (typeof PROPOSABLE_ACTIONS)[number];
+/** Actions that target a card (card_id), never an existing listing. */
+const CARD_ACTIONS = new Set<ProposableAction>(["create", "publish"]);
 /** Trading EndItems EndingReason values. */
 export const ENDING_REASONS = ["NotAvailable", "Incorrect", "LostOrBroken", "OtherListingError", "SellToHighBidder", "Sold"] as const;
 export const OPEN_STATUSES = ["proposed", "approved", "executing"] as const;
@@ -72,10 +86,14 @@ export interface ActionsRepo {
   mirror(env: EbayEnvironment, q: { listingIds: string[]; offerIds: string[]; skus: string[] }): Promise<MirrorRef[]>;
   /** The owner's cards by id or SKU (pc included). */
   cards(owner: string, q: { ids: number[]; skus: string[] }): Promise<CardRef[]>;
-  /** OPEN actions (proposed/approved/executing) for these targets. */
-  openActions(env: EbayEnvironment, q: { listingIds: string[]; offerIds: string[]; skus: string[] }): Promise<
-    { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null }[]>;
+  /** OPEN actions (proposed/approved/executing) for these targets. cardIds: card-targeted actions (create / publish). */
+  openActions(env: EbayEnvironment, q: { listingIds: string[]; offerIds: string[]; skus: string[]; cardIds?: number[] }): Promise<
+    { id: number; action: string; listing_id: string | null; offer_id: string | null; sku: string | null; card_id?: number | null }[]>;
   insert(rows: ActionInsert[]): Promise<InsertOutcome[]>;
+  /** create previews: the owner's cards with the builder's columns, and their card_primary_images rows. */
+  listingData(owner: string, cardIds: number[]): Promise<{ cards: CardForListing[]; images: PrimaryImageRow[]; warnings: string[] }>;
+  /** ebay_config key/values for this environment. */
+  config(env: EbayEnvironment): Promise<Record<string, string>>;
 }
 
 export interface ProposeDeps {
@@ -84,6 +102,27 @@ export interface ProposeDeps {
   proposer: string;
   newBatchId?: () => string;
   now?: () => Date;
+  /** Env for policy ids (EBAY_*_POLICY_ID, EBAY_MERCHANT_LOCATION_KEY). Default {}: ebay_config only. */
+  env?: Env;
+  /** Default EBAY_US. */
+  marketplaceId?: string;
+}
+
+/** What a create proposal would send, computed from the card at propose time. */
+export interface CreatePreview {
+  sku: string;
+  sku_source: CardListing["sku_source"];
+  title: string;
+  price: string | null;
+  condition: CardListing["condition"];
+  aspects: Record<string, string[]>;
+  photo_count: number;
+  photos: CardListing["photos"];
+  policies: PolicyLine[];
+  errors: CardListing["errors"];
+  warnings: string[];
+  /** Exact payloads (image URLs are placeholders until the Media API upload). Omitted if the preview would exceed 16 KB. */
+  payloads?: { inventoryItem: CardListing["inventoryItem"]; offer: CardListing["offer"] };
 }
 
 export interface Preview {
@@ -99,12 +138,16 @@ export interface Preview {
   card_match: "card_id" | "sku" | "listing_link" | "none";
   pc: boolean;
   ebay_call: string;
-  change: { ending_reason: string } | { old_price: string | null; new_price: string };
+  change: { ending_reason: string } | { old_price: string | null; new_price: string } | { price: string } | { publish: true };
   flags: string[];
+  /** create only. */
+  create?: CreatePreview;
+  /** create / publish: plain text for Bowser Jr. to paste into chat. */
+  preview_text?: string;
 }
 
 type ItemResult =
-  | { index: number; status: "created"; id: number; preview: Preview }
+  | { index: number; status: "created"; id: number; preview: Preview; preview_text?: string }
   | { index: number; status: "duplicate"; existing_id: number | null; message: string }
   | { index: number; status: "blocked_by_pc"; message: string; preview?: Preview }
   | { index: number; status: "invalid"; error: { code: string; message: string } };
@@ -138,10 +181,13 @@ function parseItem(raw: unknown, index: number): Parsed {
     throw new ApiError(400, "unknown_field", `unknown field(s): ${unknown.join(", ")}.${hint}`);
   }
   const action = o.action;
-  if (action === "relist" || action === "create") {
-    throw new ApiError(400, "unsupported_action", `${action} is not proposable yet (phase 4: needs a fulfillment policy)`);
+  if (action === "relist") {
+    throw new ApiError(400, "unsupported_action", "relist is not proposable yet");
   }
-  if (action !== "end" && action !== "reprice") throw new ApiError(400, "invalid_action", "action must be end or reprice");
+  if (action !== "end" && action !== "reprice" && action !== "create" && action !== "publish") {
+    throw new ApiError(400, "invalid_action", `action must be one of ${PROPOSABLE_ACTIONS.join(", ")}`);
+  }
+  if (action === "create" || action === "publish") return parseCardItem(o, action, index);
 
   const listing_id = idStr(o.listing_id, "listing_id");
   const offer_id = idStr(o.offer_id, "offer_id");
@@ -178,6 +224,38 @@ function parseItem(raw: unknown, index: number): Parsed {
   return { index, action, listing_id, offer_id, sku, card_id, reason, params };
 }
 
+/** create / publish: {action, card_id, reason, params}. No listing target: the SKU is computed, never supplied. */
+function parseCardItem(o: Record<string, unknown>, action: "create" | "publish", index: number): Parsed {
+  for (const k of ["listing_id", "offer_id", "sku"]) {
+    if (o[k] !== undefined && o[k] !== null && o[k] !== "") {
+      throw new ApiError(400, "invalid_target", `${action} takes card_id only (no ${k}): the SKU is cards.sku or a generated card-<id>`);
+    }
+  }
+  if (typeof o.card_id !== "number" || !Number.isSafeInteger(o.card_id) || o.card_id <= 0) {
+    throw new ApiError(400, "invalid_card_id", `${action} needs card_id (a positive integer)`);
+  }
+  const reason = parseReason(o.reason);
+  const p = o.params ?? {};
+  if (!p || typeof p !== "object" || Array.isArray(p)) throw new ApiError(400, "invalid_params", "params must be an object");
+  const pr = p as Record<string, unknown>;
+  const params: Record<string, unknown> = {};
+  if (action === "create") {
+    const extra = Object.keys(pr).filter((k) => k !== "price" && k !== "card_condition");
+    if (extra.length) throw new ApiError(400, "invalid_params", `create takes only params.price and params.card_condition (got ${extra.join(", ")})`);
+    if (pr.price === undefined || pr.price === null || pr.price === "") throw new ApiError(400, "invalid_params", "create needs params.price (the approved listing price)");
+    params.price = parsePrice(pr.price, "price");
+    if (pr.card_condition !== undefined && pr.card_condition !== null) {
+      if (typeof pr.card_condition !== "string" || !pr.card_condition.trim() || pr.card_condition.length > 60) {
+        throw new ApiError(400, "invalid_params", "card_condition must be a short string (ungraded cards only), e.g. \"near mint or better\"");
+      }
+      params.card_condition = pr.card_condition.trim();
+    }
+  } else if (Object.keys(pr).length) {
+    throw new ApiError(400, "invalid_params", "publish takes no params");
+  }
+  return { index, action, listing_id: null, offer_id: null, sku: null, card_id: o.card_id, reason, params };
+}
+
 export function parseBatchId(v: unknown): string | null {
   if (v === undefined || v === null || v === "") return null;
   if (typeof v !== "string" || !UUID_RE.test(v)) throw new ApiError(400, "invalid_batch_id", "batch_id must be a UUID");
@@ -190,10 +268,16 @@ export function proposerFrom(headers: Headers): string {
   return a || "agent";
 }
 
-const targetKey = (t: { listing_id: string | null; offer_id: string | null; sku: string | null }) =>
-  t.listing_id ?? t.offer_id ?? t.sku ?? "";
+/** Same key as the 030 open-action unique index: listing_id, offer_id, sku, then card. */
+const targetKey = (t: { listing_id: string | null; offer_id: string | null; sku: string | null; card_id?: number | null }) =>
+  t.listing_id ?? t.offer_id ?? t.sku ?? (t.card_id ? `card:${t.card_id}` : "");
 
 function ebayCall(action: ProposableAction, kind: "inventory" | "legacy", params: Record<string, unknown>): string {
+  if (action === "create") {
+    return "Media API createImageFromFile (front, back), Inventory API PUT /sell/inventory/v1/inventory_item/{sku}, " +
+      "POST /sell/inventory/v1/offer — offer left UNPUBLISHED (publish is a separate approved action)";
+  }
+  if (action === "publish") return "Inventory API POST /sell/inventory/v1/offer/{offerId}/publish (needs its own approval, after a succeeded create)";
   if (action === "end") {
     return kind === "inventory"
       ? "Inventory API POST /sell/inventory/v1/offer/{offerId}/withdraw (phase 2)"
@@ -254,12 +338,24 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
   const cById = new Map(cards.map((c) => [c.id, c]));
   const cBySku = new Map(cards.filter((c) => c.sku).map((c) => [c.sku!, c]));
 
+  const cardActionIds = [...new Set(resolved.filter((r) => CARD_ACTIONS.has(r.p.action)).map((r) => r.p.card_id!))];
   const open = await deps.repo.openActions(env, {
     listingIds: uniqS(resolved.map((r) => r.listing_id)),
     offerIds: uniqS(resolved.map((r) => r.offer_id)),
     skus: uniqS(resolved.map((r) => r.sku)),
+    cardIds: cardActionIds,
   });
   const openByKey = new Map(open.map((a) => [`${a.action}|${targetKey(a)}`, a.id]));
+
+  // create previews: card data, photos, policies. Read-only; no eBay.
+  const createIds = [...new Set(resolved.filter((r) => r.p.action === "create").map((r) => r.p.card_id!))];
+  let listing: Awaited<ReturnType<ActionsRepo["listingData"]>> = { cards: [], images: [], warnings: [] };
+  let policies: ResolvedPolicies | null = null;
+  if (createIds.length) {
+    listing = await deps.repo.listingData(owner, createIds);
+    policies = await resolvePolicies({ overrides: {}, env: deps.env ?? {}, config: await deps.repo.config(env), lookup: null });
+  }
+  const lById = new Map(listing.cards.map((c) => [c.id, c]));
 
   const toInsert: { index: number; row: ActionInsert }[] = [];
   const seen = new Map<string, number>();
@@ -282,6 +378,38 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
       match = "listing_link";
     }
     const pc = card?.category === "pc";
+    if (CARD_ACTIONS.has(p.action)) {
+      const out = cardActionPreview(p, card!, pc, lById.get(card!.id) ?? null, listing, policies, deps, now);
+      if ("invalid" in out) {
+        results.push({ index: p.index, status: "invalid", error: out.invalid });
+        continue;
+      }
+      const key = `${p.action}|card:${card!.id}`;
+      if (pc) {
+        results.push({ index: p.index, status: "blocked_by_pc",
+          message: `card ${card!.id} is personal collection (category pc): it cannot be listed or published.`, preview: out.preview });
+        continue;
+      }
+      if (openByKey.has(key)) {
+        results.push({ index: p.index, status: "duplicate", existing_id: openByKey.get(key)!, message: `an open ${p.action} already exists for card ${card!.id}` });
+        continue;
+      }
+      if (seen.has(key)) {
+        results.push({ index: p.index, status: "duplicate", existing_id: null, message: `same card as item ${seen.get(key)} in this request` });
+        continue;
+      }
+      seen.set(key, p.index);
+      toInsert.push({
+        index: p.index,
+        row: {
+          user_id: owner, environment: env, action: p.action, listing_id: null, offer_id: null,
+          // Never the generated SKU: cards.sku is written only when the create executes.
+          sku: null, card_id: card!.id, params: p.params, reason: p.reason, proposed_by: deps.proposer,
+          batch_id: batchId, status: "proposed", preview: out.preview,
+        },
+      });
+      continue;
+    }
     const kind: Preview["listing_kind"] = r.offer_id ? "inventory" : "legacy";
     const flags: string[] = [];
     if (!m) flags.push("not_in_mirror");
@@ -340,7 +468,10 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
   const outcomes = toInsert.length ? await deps.repo.insert(toInsert.map((t) => t.row)) : [];
   outcomes.forEach((o, i) => {
     const { index, row } = toInsert[i];
-    if (o.ok) results.push({ index, status: "created", id: o.id, preview: row.preview });
+    if (o.ok) {
+      results.push({ index, status: "created", id: o.id, preview: row.preview,
+        ...(row.preview.preview_text ? { preview_text: row.preview.preview_text.replace(/^eBay (CREATE|PUBLISH) proposal/, `eBay $1 proposal #${o.id}`) } : {}) });
+    }
     else if (o.kind === "duplicate") results.push({ index, status: "duplicate", existing_id: null, message: o.message });
     else if (o.kind === "blocked_by_pc") results.push({ index, status: "blocked_by_pc", message: o.message, preview: row.preview });
     else results.push({ index, status: "invalid", error: { code: "rejected_by_database", message: o.message } });
@@ -357,4 +488,70 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
     results,
     note: "Proposed only. Nothing was sent to eBay. Approval is recorded from Bowser Jr.'s chat (status approved, approved_by johnny, approval_ref); execution is phase 2.",
   };
+}
+
+/** Stored preview cap: the 030 CHECK is pg_column_size(preview) <= 16384; stay well under it. */
+const PREVIEW_MAX_CHARS = 14_000;
+
+function cardActionPreview(
+  p: Parsed, card: CardRef, pc: boolean, full: CardForListing | null,
+  listing: { images: PrimaryImageRow[]; warnings: string[] }, policies: ResolvedPolicies | null,
+  deps: ProposeDeps, now: Date,
+): { preview: Preview } | { invalid: { code: string; message: string } } {
+  const base: Preview = {
+    version: 1,
+    computed_at: now.toISOString(),
+    executes: false,
+    action: p.action,
+    target: { listing_id: null, offer_id: null, sku: card.sku },
+    listing: null,
+    listing_kind: "inventory",
+    card: { id: card.id, title: card.title, category: card.category, status: card.status },
+    card_match: "card_id",
+    pc,
+    ebay_call: ebayCall(p.action, "inventory", p.params),
+    change: p.action === "create" ? { price: String(p.params.price) } : { publish: true },
+    flags: pc ? ["pc_card"] : [],
+  };
+  if (p.action === "publish") {
+    base.preview_text = [
+      `eBay PUBLISH proposal — card ${card.id} "${card.title}"`,
+      "Publishes the UNPUBLISHED offer made by this card's succeeded create. Needs its own approval",
+      "(approved_by johnny + an approval_ref different from the create's). The executor refuses otherwise.",
+    ].join("\n");
+    return { preview: base };
+  }
+  if (!full || !policies) return { invalid: { code: "card_not_found", message: `card ${card.id} not found for the owner` } };
+
+  const l = buildCardListing({
+    card: full, images: listing.images, price: p.params.price, policies,
+    marketplaceId: deps.marketplaceId ?? "EBAY_US", cardCondition: (p.params.card_condition as string | undefined) ?? null,
+  });
+  l.warnings.push(...listing.warnings);
+  const cardErrors = l.errors.filter((e) => CARD_DATA_ERRORS.has(e.code) && e.code !== "personal_collection");
+  if (cardErrors.length && !pc) {
+    return { invalid: { code: "card_not_listable", message: cardErrors.map((e) => e.message).join("; ").slice(0, 500) } };
+  }
+  const policyLines: PolicyLine[] = ([
+    ["fulfillment", "fulfillmentPolicyId"], ["payment", "paymentPolicyId"], ["return", "returnPolicyId"], ["location", "merchantLocationKey"],
+  ] as const).map(([name, f]) => ({ name, id: policies[f], source: policies.sources[f] }));
+
+  for (const e of l.errors) base.flags.push(e.code);
+  if (l.sku_source === "generated") base.flags.push("sku_generated_at_execution");
+  base.create = {
+    sku: l.sku, sku_source: l.sku_source, title: l.title, price: l.price, condition: l.condition, aspects: l.aspects,
+    photo_count: l.photos.length, photos: l.photos, policies: policyLines, errors: l.errors, warnings: l.warnings,
+    payloads: { inventoryItem: l.inventoryItem, offer: l.offer },
+  };
+  base.preview_text = previewText(l, { policies: policyLines });
+  if (JSON.stringify(base).length > PREVIEW_MAX_CHARS) {
+    delete base.create.payloads;
+    base.flags.push("payloads_omitted_size");
+  }
+  if (JSON.stringify(base).length > PREVIEW_MAX_CHARS) {
+    base.create.photos = [];
+    base.preview_text = base.preview_text.slice(0, 4000);
+    base.flags.push("preview_truncated");
+  }
+  return { preview: base };
 }
