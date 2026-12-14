@@ -1,10 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Sealed photo finalize (lib/sealed-images/process.ts) decodes HEIC with
-  // libheif compiled to wasm; load it from node_modules at runtime instead
-  // of bundling it. sharp is already on Next's built-in external list.
-  // Same line as PR #55 (card images).
+  // Card photo finalize (lib/card-images/process.ts) and sealed photo
+  // finalize (lib/sealed-images/process.ts) decode HEIC with libheif
+  // compiled to wasm; load it from node_modules at runtime instead of
+  // bundling it. sharp is already on Next's built-in external list.
   serverExternalPackages: ["heic-decode", "libheif-js"],
   experimental: {
     // Server Actions default to a 1MB request body, which a card photo
