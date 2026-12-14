@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROPOSE_MAX, proposeActions, proposerFrom } from "../listing-actions/propose";
 import { CARD_113, IMAGES_113 } from "./fixtures/card-113";
+import { buildCardListing } from "../card-listing/builder";
+import { listingPayloadHash, shortHash } from "../card-listing/hash";
+import { resolvePolicies } from "../policies";
 import { supabaseActionsRepo } from "../listing-actions/supabase-repo";
 import { fakeSupabase, type FakeOptions, type Row } from "./fake-supabase";
 
@@ -204,7 +207,13 @@ describe("proposeActions — create (card -> new listing)", () => {
     expect(out.summary).toEqual({ received: 1, created: 1, duplicate: 0, blocked_by_pc: 0, invalid: 0 });
     const row = f.tables.listing_actions[0];
     expect(row).toMatchObject({ action: "create", status: "proposed", card_id: 113, sku: null, listing_id: null, offer_id: null,
-      params: { price: "1.23" } });
+      params: { price: "1.23", payload_hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) } });
+    // The stored hash is exactly what the executor recomputes from the same card, photos and policies.
+    const policies = await resolvePolicies({ overrides: {}, env: { EBAY_MERCHANT_LOCATION_KEY: "home" },
+      config: { payment_policy_id: "222", return_policy_id: "333" }, lookup: null });
+    const expected = listingPayloadHash(buildCardListing({ card: CARD_113, images: IMAGES_113, price: TEST_PRICE, policies, marketplaceId: "EBAY_US" }));
+    expect((row.params as Record<string, unknown>).payload_hash).toBe(expected);
+    expect(JSON.stringify(row.params).length).toBeLessThan(4096);
     const res = out.results[0] as unknown as { id: number; preview_text: string; preview: Record<string, unknown> & { create: Record<string, unknown>; flags: string[] } };
     expect(res.preview.create).toMatchObject({
       sku: "card-113", sku_source: "generated", title: "1998 Bowman Chrome #1 Peyton Manning PSA 10", price: "1.23", photo_count: 2,
@@ -220,6 +229,8 @@ describe("proposeActions — create (card -> new listing)", () => {
     expect(res.preview_text).toContain("fulfillment: MISSING");
     expect(res.preview_text).toContain("generated; written to cards.sku only when the create executes");
     expect(res.preview.preview_text).toContain("Photos:    2");
+    expect(res.preview.create.payload_hash).toBe(expected);
+    expect(res.preview_text).toContain(`Approval: payload ${shortHash(expected)}`);
     expect(JSON.stringify(row.preview).length).toBeLessThan(14_000);
     // cards.sku untouched; only listing_actions written.
     expect(f.tables.cards.find((c) => c.id === 113)!.sku).toBeNull();

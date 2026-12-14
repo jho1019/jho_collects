@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { approvalOf, executeCreate, executePublish, type ActionRow, type ExecutorDeps, type ExecutorRepo, type ListingEvent, type StoredImage } from "../listing-actions/create-executor";
 import type { Offer } from "../offers";
-import { CARD_113, IMAGES_113 } from "./fixtures/card-113";
+import { buildCardListing, type PrimaryImageRow } from "../card-listing/builder";
+import { canonicalJson, listingPayloadHash } from "../card-listing/hash";
+import { CARD_113, IMAGES_113, POLICIES, SHA } from "./fixtures/card-113";
 
 // The executor against an in-memory repo and a mocked eBay client. Global
 // fetch must never be called: every eBay call goes through `ebay`.
@@ -9,12 +11,14 @@ import { CARD_113, IMAGES_113 } from "./fixtures/card-113";
 // TEST PRICE — a placeholder, NOT the real listing price for card 113.
 const TEST_PRICE = "1.23";
 const OWNER = "aaaaaaaa-0000-0000-0000-00000000000a";
+/** What propose.ts stores in params.payload_hash for card 113 at TEST_PRICE with CONFIG's policies. */
+const HASH_113 = listingPayloadHash(buildCardListing({ card: CARD_113, images: IMAGES_113, price: TEST_PRICE, policies: POLICIES, marketplaceId: "EBAY_US" }));
 const CONFIG = { fulfillment_policy_id: "111", payment_policy_id: "222", return_policy_id: "333", merchant_location_key: "home" };
 
 function action(o: Partial<ActionRow>): ActionRow {
   return {
     id: 7, user_id: OWNER, environment: "production", action: "create", card_id: 113, sku: null,
-    params: { price: TEST_PRICE }, reason: "list the Manning", status: "proposed", approved_by: null, approval_ref: null, result: null, ...o,
+    params: { price: TEST_PRICE, payload_hash: HASH_113 }, reason: "list the Manning", status: "proposed", approved_by: null, approval_ref: null, result: null, ...o,
   };
 }
 const approved = (o: Partial<ActionRow> = {}) => action({ status: "approved", approved_by: "johnny", approval_ref: "msg-1", ...o });
@@ -22,14 +26,14 @@ const approved = (o: Partial<ActionRow> = {}) => action({ status: "approved", ap
 function memRepo(actions: ActionRow[], config: Record<string, string> = CONFIG) {
   const card = { ...CARD_113 };
   const state = {
-    actions, card, config, images: [] as StoredImage[], events: [] as ListingEvent[], links: [] as unknown[],
+    actions, card, config, primary: [...IMAGES_113] as PrimaryImageRow[], images: [] as StoredImage[], events: [] as ListingEvent[], links: [] as unknown[],
     finished: [] as { id: number; status: string; result: Record<string, unknown>; error: string | null }[], claims: [] as number[],
     writes: [] as string[],
   };
   const repo: ExecutorRepo = {
     action: async (id) => state.actions.find((a) => a.id === id) ?? null,
     card: async (owner, id) => (owner === OWNER && id === card.id ? card : null),
-    primaryImages: async () => IMAGES_113,
+    primaryImages: async () => state.primary,
     config: async () => state.config,
     cardIdForSku: async (_o, sku) => (card.sku === sku ? card.id : null),
     claim: async (id) => {
@@ -274,6 +278,83 @@ describe("executePublish", () => {
     expect(state.writes).toContain("cards.listed");
     expect((await executePublish(deps(repo, ebay), 40, { execute: true })).outcome).toBe("already_succeeded");
     expect(ebay.publishOffer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stale approvals (params.payload_hash)", () => {
+  const edits: [string, (s: ReturnType<typeof memRepo>["state"]) => void][] = [
+    ["title (player changed)", (s) => { s.card.player = "Peyton Manning Jr"; }],
+    ["title (set changed)", (s) => { s.card.set_name = "Bowman"; }],
+    ["grade", (s) => { s.card.grade = "9"; }],
+    ["front photo replaced (different sha256)", (s) => { s.primary = s.primary.map((i) => (i.side === "front" ? { ...i, sha256: SHA("c") } : i)); }],
+    ["policy changed", (s) => { s.config = { ...s.config, fulfillment_policy_id: "999" }; }],
+  ];
+
+  it("hashes canonical JSON: key order does not matter, image URLs are excluded", () => {
+    expect(canonicalJson({ b: 1, a: { d: [2, { y: 1, x: 0 }], c: undefined } })).toBe('{"a":{"d":[2,{"x":0,"y":1}]},"b":1}');
+    const l = buildCardListing({ card: CARD_113, images: IMAGES_113, price: TEST_PRICE, policies: POLICIES, marketplaceId: "EBAY_US" });
+    const uploaded = buildCardListing({ card: CARD_113, images: IMAGES_113, price: TEST_PRICE, policies: POLICIES, marketplaceId: "EBAY_US",
+      imageUrls: ["https://i.ebayimg.com/1.jpg", "https://i.ebayimg.com/2.jpg"] });
+    expect(listingPayloadHash(uploaded)).toBe(listingPayloadHash(l));
+    expect(listingPayloadHash({ ...l, offer: { ...l.offer, pricingSummary: { price: { value: "1.24", currency: "USD" } } } })).not.toBe(listingPayloadHash(l));
+  });
+
+  it("an unchanged card is not stale: dry run reports stale false and a real run succeeds", async () => {
+    const { repo } = memRepo([approved()]);
+    const dry = await executeCreate(deps(repo, mockEbay()), 7);
+    expect(dry.approval_hash).toEqual({ approved: HASH_113, current: HASH_113, stale: false });
+    const r = await executeCreate(deps(repo, mockEbay()), 7, { execute: true });
+    expect(r.outcome).toBe("succeeded");
+    expect(r.result).toMatchObject({ payload_hash: HASH_113 });
+  });
+
+  it("re-uploading the same photo bytes (new path, same sha256) is not stale", async () => {
+    const { repo, state } = memRepo([approved()]);
+    state.primary = state.primary.map((i) => ({ ...i, listing_path: `${i.listing_path}.v2` }));
+    expect((await executeCreate(deps(repo, mockEbay()), 7)).approval_hash?.stale).toBe(false);
+  });
+
+  for (const [what, edit] of edits) {
+    it(`edited after approval — ${what}: dry run reports stale, a real run refuses with stale_approval and sends nothing`, async () => {
+      const { repo, state } = memRepo([approved()]);
+      edit(state);
+      const ebay = mockEbay();
+      const dry = await executeCreate(deps(repo, ebay), 7);
+      expect(dry.outcome).toBe("dry_run");
+      expect(dry.approval_hash).toMatchObject({ approved: HASH_113, stale: true });
+      expect(dry.approval_hash?.current).not.toBe(HASH_113);
+      expect(dry.warnings.join("\n")).toMatch(/STALE APPROVAL.*stale_approval/);
+      const r = await executeCreate(deps(repo, ebay), 7, { execute: true });
+      expect(r).toMatchObject({ outcome: "refused", refused_code: "stale_approval", refused: expect.stringMatching(/Cancel action 7 and propose again/) });
+      expect(ebayCalls(ebay)).toBe(0);
+      expect(state.claims).toEqual([]);
+      expect(state.writes).toEqual([]);
+    });
+  }
+
+  it("a create with no stored hash (proposed before hashing) is refused as stale_approval", async () => {
+    const { repo } = memRepo([approved({ params: { price: TEST_PRICE } })]);
+    const ebay = mockEbay();
+    expect((await executeCreate(deps(repo, ebay), 7)).approval_hash).toMatchObject({ approved: null, stale: true });
+    const r = await executeCreate(deps(repo, ebay), 7, { execute: true });
+    expect(r).toMatchObject({ outcome: "refused", refused_code: "stale_approval", refused: expect.stringMatching(/no approved payload hash/) });
+    expect(ebayCalls(ebay)).toBe(0);
+  });
+
+  it("publish checks the create's approved hash against the current card", async () => {
+    const m = memRepo([approved()]);
+    const ebay = mockEbay();
+    await executeCreate(deps(m.repo, ebay), 7, { execute: true });
+    m.state.actions.push(approved({ id: 40, action: "publish", params: {}, approval_ref: "msg-2" }));
+    expect((await executePublish(deps(m.repo, ebay), 40)).approval_hash?.stale).toBe(false);
+    m.state.card.grade = "9";
+    const dry = await executePublish(deps(m.repo, ebay), 40);
+    expect(dry).toMatchObject({ outcome: "dry_run", approval_hash: { stale: true } });
+    const r = await executePublish(deps(m.repo, ebay), 40, { execute: true });
+    expect(r).toMatchObject({ outcome: "refused", refused_code: "stale_approval" });
+    expect(ebay.publishOffer).not.toHaveBeenCalled();
+    m.state.card.grade = "10";
+    expect((await executePublish(deps(m.repo, ebay), 40, { execute: true })).outcome).toBe("succeeded");
   });
 });
 

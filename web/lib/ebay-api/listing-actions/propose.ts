@@ -3,6 +3,7 @@ import type { EbayEnvironment, Env } from "../config";
 import {
   buildCardListing, CARD_DATA_ERRORS, type CardForListing, type CardListing, type PrimaryImageRow,
 } from "../card-listing/builder";
+import { listingPayloadHash, shortHash } from "../card-listing/hash";
 import { previewText, type PolicyLine } from "../card-listing/preview";
 import { ApiError } from "../errors";
 import { parsePrice } from "../money";
@@ -121,6 +122,8 @@ export interface CreatePreview {
   policies: PolicyLine[];
   errors: CardListing["errors"];
   warnings: string[];
+  /** card-listing/hash.ts over the payloads + photo sha256s; also stored in params.payload_hash. */
+  payload_hash: string;
   /** Exact payloads (image URLs are placeholders until the Media API upload). Omitted if the preview would exceed 16 KB. */
   payloads?: { inventoryItem: CardListing["inventoryItem"]; offer: CardListing["offer"] };
 }
@@ -404,7 +407,9 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
         row: {
           user_id: owner, environment: env, action: p.action, listing_id: null, offer_id: null,
           // Never the generated SKU: cards.sku is written only when the create executes.
-          sku: null, card_id: card!.id, params: p.params, reason: p.reason, proposed_by: deps.proposer,
+          sku: null, card_id: card!.id,
+          // create: params.payload_hash pins the approved payloads (card-listing/hash.ts); the executor refuses on mismatch.
+          params: out.payloadHash ? { ...p.params, payload_hash: out.payloadHash } : p.params, reason: p.reason, proposed_by: deps.proposer,
           batch_id: batchId, status: "proposed", preview: out.preview,
         },
       });
@@ -497,7 +502,7 @@ function cardActionPreview(
   p: Parsed, card: CardRef, pc: boolean, full: CardForListing | null,
   listing: { images: PrimaryImageRow[]; warnings: string[] }, policies: ResolvedPolicies | null,
   deps: ProposeDeps, now: Date,
-): { preview: Preview } | { invalid: { code: string; message: string } } {
+): { preview: Preview; payloadHash?: string } | { invalid: { code: string; message: string } } {
   const base: Preview = {
     version: 1,
     computed_at: now.toISOString(),
@@ -538,20 +543,22 @@ function cardActionPreview(
 
   for (const e of l.errors) base.flags.push(e.code);
   if (l.sku_source === "generated") base.flags.push("sku_generated_at_execution");
+  const payloadHash = listingPayloadHash(l);
   base.create = {
+    payload_hash: payloadHash,
     sku: l.sku, sku_source: l.sku_source, title: l.title, price: l.price, condition: l.condition, aspects: l.aspects,
     photo_count: l.photos.length, photos: l.photos, policies: policyLines, errors: l.errors, warnings: l.warnings,
     payloads: { inventoryItem: l.inventoryItem, offer: l.offer },
   };
-  base.preview_text = previewText(l, { policies: policyLines });
+  base.preview_text = `${previewText(l, { policies: policyLines })}\nApproval: payload ${shortHash(payloadHash)} — the executor refuses (stale_approval) if the card, photos, price or policies change before it runs`;
   if (JSON.stringify(base).length > PREVIEW_MAX_CHARS) {
     delete base.create.payloads;
     base.flags.push("payloads_omitted_size");
   }
   if (JSON.stringify(base).length > PREVIEW_MAX_CHARS) {
     base.create.photos = [];
-    base.preview_text = base.preview_text.slice(0, 4000);
+    base.preview_text = `${base.preview_text.slice(0, 3800)}\nApproval: payload ${shortHash(payloadHash)}`;
     base.flags.push("preview_truncated");
   }
-  return { preview: base };
+  return { preview: base, payloadHash };
 }

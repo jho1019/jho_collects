@@ -2,6 +2,7 @@ import type { EbayEnvironment, Env } from "../config";
 import {
   buildCardListing, type CardForListing, type CardListing, type PlannedPhoto, type PrimaryImageRow,
 } from "../card-listing/builder";
+import { listingPayloadHash } from "../card-listing/hash";
 import type { InventoryItemPayload, OfferPayload } from "../cdp/payloads";
 import { ApiError, EbayApiError } from "../errors";
 import { CREATE_IMAGE_FROM_FILE_PATH, type UploadedImage } from "../media";
@@ -30,6 +31,14 @@ import { resolvePolicies } from "../policies";
 // create-or-replace; an existing offer for the SKU is reused, never doubled;
 // photo uploads are remembered in ebay_listing_images by sha256. A run that
 // died mid-way leaves the row 'executing'; `resume: true` continues it.
+//
+// Stale approvals: the create proposal pinned params.payload_hash
+// (card-listing/hash.ts: the payloads minus image URLs, plus the photo
+// sha256s). Both executors rebuild from the CURRENT card, photos, price and
+// policies and recompute it the same way; a missing or different hash refuses
+// with refused_code 'stale_approval' (cancel and propose again). A dry run
+// reports it as `stale` instead of refusing. publish checks the create's hash
+// too, so a card edited after the create cannot go live unreviewed.
 //
 // Policy ids come from env / ebay_config only (resolvePolicies with no
 // account lookup): nothing is auto-picked on a real run either.
@@ -142,6 +151,10 @@ export interface ExecReport {
   mode: "dry_run" | "execute";
   outcome: "dry_run" | "refused" | "already_succeeded" | "succeeded" | "failed";
   refused?: string;
+  /** Machine-readable refusal, e.g. "stale_approval". */
+  refused_code?: string;
+  /** create / publish: the approved payload hash vs one rebuilt from current data. stale = missing or different. */
+  approval_hash?: { approved: string | null; current: string; stale: boolean };
   approval: { status: string; approved_by: string | null; approval_ref: string | null; approved: boolean; note: string };
   card_id: number | null;
   sku?: string;
@@ -177,7 +190,31 @@ function base(row: ActionRow, action: "create" | "publish", execute: boolean): E
   };
 }
 
-const refuse = (r: ExecReport, why: string): ExecReport => ({ ...r, outcome: "refused", refused: why });
+const refuse = (r: ExecReport, why: string, code?: string): ExecReport =>
+  ({ ...r, outcome: "refused", refused: why, ...(code ? { refused_code: code } : {}) });
+
+const STALE = "stale_approval";
+
+/** Rebuild a create's listing from current data (card, photos, ebay_config/env policies) with the approved params. */
+async function rebuild(deps: ExecutorDeps, owner: string, card: CardForListing, params: Record<string, unknown>) {
+  const [images, config] = await Promise.all([deps.repo.primaryImages(owner, card.id), deps.repo.config(deps.environment)]);
+  const policies = await resolvePolicies({ overrides: {}, env: deps.env, config, lookup: null });
+  const input = {
+    card, images, price: params.price, policies, marketplaceId: deps.marketplaceId,
+    cardCondition: typeof params.card_condition === "string" ? params.card_condition : null,
+  };
+  const plan = buildCardListing(input);
+  return { input, plan, hash: listingPayloadHash(plan) };
+}
+
+function approvalHash(params: Record<string, unknown>, current: string): NonNullable<ExecReport["approval_hash"]> {
+  const approved = typeof params.payload_hash === "string" ? params.payload_hash : null;
+  return { approved, current, stale: approved !== current };
+}
+
+const staleMessage = (h: NonNullable<ExecReport["approval_hash"]>, createId: number) => h.approved
+  ? `the listing changed since create ${createId} was approved (approved payload ${h.approved}, now ${h.current}): the card, its photos, the price or the policies were edited. Cancel action ${createId} and propose again so Johnny approves what will actually be sent`
+  : `create ${createId} has no approved payload hash (proposed before approvals were pinned). Cancel it and propose again so Johnny approves what will actually be sent`;
 
 async function load(deps: ExecutorDeps, actionId: number) {
   const row = await deps.repo.action(actionId);
@@ -220,18 +257,12 @@ export async function executeCreate(deps: ExecutorDeps, actionId: number, opts: 
   const owner = row.user_id;
   const card = await deps.repo.card(owner, row.card_id);
   if (!card) return refuse(r, `card ${row.card_id} not found for the action's owner`);
-  const [images, config, stored] = await Promise.all([
-    deps.repo.primaryImages(owner, card.id),
-    deps.repo.config(deps.environment),
+  const [{ input, plan, hash }, stored] = await Promise.all([
+    rebuild(deps, owner, card, row.params),
     deps.repo.uploadedImages(deps.environment, card.id),
   ]);
-  const policies = await resolvePolicies({ overrides: {}, env: deps.env, config, lookup: null });
-  const input = {
-    card, images, price: row.params.price, policies, marketplaceId: deps.marketplaceId,
-    cardCondition: typeof row.params.card_condition === "string" ? row.params.card_condition : null,
-  };
-  const plan = buildCardListing(input);
-  Object.assign(r, { sku: plan.sku, sku_source: plan.sku_source, title: plan.title, price: plan.price });
+  const h = approvalHash(row.params, hash);
+  Object.assign(r, { sku: plan.sku, sku_source: plan.sku_source, title: plan.title, price: plan.price, approval_hash: h });
   r.errors.push(...plan.errors.map((e) => `[${e.code}] ${e.message}`));
   r.warnings.push(...plan.warnings);
 
@@ -262,8 +293,10 @@ export async function executeCreate(deps: ExecutorDeps, actionId: number, opts: 
   if (!execute) {
     r.warnings.push("DRY RUN: no eBay call and no database write was made. Image URLs in the payload are placeholders until the Media API upload.");
     if (!r.approval.approved) r.warnings.push(r.approval.note);
+    if (h.stale) r.warnings.push(`STALE APPROVAL: a real run would refuse (${STALE}): ${staleMessage(h, row.id)}`);
     return r;
   }
+  if (h.stale) return refuse(r, staleMessage(h, row.id), STALE);
   if (r.errors.length) return refuse(r, "the listing cannot be built; fix the errors (nothing was claimed or sent)");
   if (!deps.ebay || !deps.imageBytes) throw new ApiError(500, "internal_error", "create executor: no eBay client for a real run");
 
@@ -294,6 +327,7 @@ export async function executeCreate(deps: ExecutorDeps, actionId: number, opts: 
 
     const built = buildCardListing({ ...input, imageUrls });
     if (!built.ok) throw new ApiError(422, "build_failed", built.errors.map((e) => e.message).join("; "));
+    if (listingPayloadHash(built) !== hash) throw new ApiError(409, STALE, "payload changed during the run (image URLs only may differ); nothing more sent");
     const body = withoutSku(built.inventoryItem);
     (r.steps.find((s) => s.step === "put_inventory_item") as Extract<Step, { step: "put_inventory_item" }>).body = body;
     await ebay.putInventoryItem(built.sku, body);
@@ -317,7 +351,7 @@ export async function executeCreate(deps: ExecutorDeps, actionId: number, opts: 
     }
     r.offer_id = offerId;
 
-    const result = { sku: built.sku, offer_id: offerId, offer_reused: existing.length === 1, image_urls: imageUrls, published: false,
+    const result = { sku: built.sku, offer_id: offerId, payload_hash: hash, offer_reused: existing.length === 1, image_urls: imageUrls, published: false,
       price: built.price, title: built.title };
     await bestEffort(r, "ebay_listings link", () => deps.repo.linkListing(deps.environment, {
       sku: built.sku, offer_id: offerId!, listing_id: existing[0]?.listingId ?? null, card_id: card.id, title: built.title, price: built.price!,
@@ -364,6 +398,15 @@ export async function executePublish(deps: ExecutorDeps, actionId: number, opts:
   const card = await deps.repo.card(row.user_id, row.card_id);
   if (!card) return refuse(r, `card ${row.card_id} not found for the action's owner`);
   if (card.category === "pc") return refuse(r, `card ${card.id} is personal collection (category pc): never published`);
+  // The offer on eBay was built from the create's approved payload. If the card
+  // (or photos / policies) changed since, publishing would put a listing live
+  // that no longer matches what Johnny approved for this card.
+  const h = approvalHash(create.params, (await rebuild(deps, row.user_id, card, create.params)).hash);
+  r.approval_hash = h;
+  if (h.stale) {
+    if (execute) return refuse(r, staleMessage(h, create.id), STALE);
+    r.warnings.push(`STALE APPROVAL: a real run would refuse (${STALE}): ${staleMessage(h, create.id)}`);
+  }
 
   const sku = String(create.result?.sku ?? "");
   const price = String(create.result?.price ?? "");

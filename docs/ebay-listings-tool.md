@@ -524,6 +524,25 @@ card -> payloads), `listing-actions/propose.ts` (proposals),
    `ebay_listings` published and the card `listed` (ebay, list price,
    listed on), and logs `listing_events` (publish).
 
+**Stale approvals.** At proposal time the create stores
+`params.payload_hash` (`web/lib/ebay-api/card-listing/hash.ts`): SHA-256 of
+canonical JSON (keys sorted) over the inventory item and offer payloads
+**without** `product.imageUrls` (placeholders until upload), **plus** the
+front/back photo content sha256s from `card_primary_images`. `preview_text`
+ends with `Approval: payload sha256:<12 hex>`. params is immutable after
+insert (030), so the hash is exactly what was approved. Both executors rebuild
+from the current card, photos, price and policies with the same function:
+a missing or different hash makes a real run refuse with
+`refused_code: "stale_approval"` (cancel and propose again), and a dry run
+reports `approval_hash: {approved, current, stale}` instead. Publish checks
+the create's approved hash against the current card too, so a card edited
+after its create can't go live unreviewed. The hash is always computed, even
+when the build has errors. A policy that was missing at proposal time hashes
+as absent, so configuring it later makes the approval stale **on purpose**:
+Johnny approved a listing without that policy. A changed photo is stale. A
+re-upload of the same bytes is not. Creates proposed before this change have
+no hash and must be re-proposed.
+
 The Media API host, part name and response shape
 (`apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file`) are
 from eBay's docs and haven't been checked against a live call yet.
