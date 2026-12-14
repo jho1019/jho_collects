@@ -166,7 +166,14 @@ send only the fields that changed.
 | "+ ADD SEALED" (tab row) | ADD | `createSealed`: N rows under one new `lot_id` (qty 1–24), cost per unit on each, est stamped `manual` / today if typed. Entered sold: one `sell_sealed_lot` sale row for qty × price. |
 | Group header pencil | LOT EDIT | `updateSealedLotAction`: product fields, cost per unit, purchase date, location on every unit (sold ones too: cost feeds profit). Qty only goes up; each +1 inserts a held unit copying the lot. |
 | Unit row pencil | UNIT EDIT | `updateSealedUnitAction`: est, intent, location, notes, status of one unit. "Edit lot ›" swaps to LOT EDIT in place. |
-| Standalone (lot of 1) pencil | Both sections | Lot part first, then the unit part. A unit with no `lot_id` shows its product fields read-only. |
+| Qty-1 (lot of 1 or no `lot_id`) header pencil | Both sections | Lot part first, then the unit part. A unit with no `lot_id` shows its product fields read-only. Its unit row has no pencil of its own. |
+
+Qty-1 groups render with the same collapsible lot header as a multi-unit lot
+(thumb, name, type, GAP, chevron, pencil; no "× N"); expanding shows the same
+COST · EST line and unit row a lot shows. Every sealed card starts collapsed,
+whatever its unit count (Johnny, Dec 14 2026); the chevron / title expands it.
+This departs from Daisy's spec, which had lots of 3 units or fewer expanded by
+default and a lot of one / null `lot_id` as a single row.
 
 Est value: typing a value different from the stored one makes it manual
 (violet M, "Manual · today"). A stored non-manual estimate shows as
@@ -254,8 +261,8 @@ visuals from the card photo spec §3. `components/SealedPhoto.tsx` renders,
 `app/(app)/inventory/sealed.css`.
 
 - **Sealed tab.** A square thumb (contain, 4px padding, 6px radius, 1px
-  line, well `#0a0f1c` / board-2 light) on lot headers and standalone rows
-  only, never unit rows: 44×44 between the pencil and the name at ≥700px
+  line, well `#0a0f1c` / board-2 light) on group headers
+  (qty-1 groups included) only, never unit rows: 44×44 between the pencil and the name at ≥700px
   (group header 56px tall), 40×40 top-aligned with the name block below.
   `<img loading="lazy" decoding="async">` on the 96px thumb, alt = product
   name. Fine-pointer hover for 300 ms shows a 200px preview of the **main**

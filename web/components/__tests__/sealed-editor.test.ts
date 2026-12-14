@@ -25,13 +25,14 @@ describe("sealed editor wiring", () => {
     }
     expect(tab).toContain('data-testid="add-sealed-button"');
     expect(tab).toContain("testId={`unit-pencil-${u.id}`}");
-    expect(tab).toContain("testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}");
+    expect(tab).toContain("const testId = `lot-pencil-${g.lot_id ?? g.rows[0].id}`;");
   });
 
   it("layout hooks for the Playwright alignment run (1280 table + 390 cards)", () => {
     expect(tab.match(/data-sealed-row="lot"/g)).toHaveLength(2); // <tr> + 390 header
-    expect(tab.match(/data-sealed-row=\{single \? "standalone" : "unit"\}/g)).toHaveLength(2); // <tr> + 390 card
-    expect(tab.match(/data-sealed-title=""/g)).toHaveLength(4);
+    expect(tab.match(/data-sealed-row="unit"/g)).toHaveLength(2); // <tr> + 390 card
+    expect(tab).not.toContain("standalone"); // qty 1 renders as a lot (see sealed-qty1-render.test.ts)
+    expect(tab.match(/data-sealed-title=""/g)).toHaveLength(2);
     expect(tab.match(/data-sealed-chevron=""/g)).toHaveLength(2);
     expect(tab).toContain('data-sealed-edit=""');
     expect(tab).toContain('data-sealed-unit-header=""');
@@ -45,8 +46,6 @@ describe("sealed editor wiring", () => {
     expect(lot.indexOf('<td className="se-pen-td">')).toBeGreaterThan(lot.indexOf("<LotMoney g={g} />"));
     expect(css).toMatch(/\.sl-tb td\.se-pen-td, \.sl-tb th\.se-pen-th \{ width: 44px; min-width: 44px; padding: 0;/);
     expect(css).toContain(".sl-tb th.sl-uh { padding-left: 36px; }");
-    expect(css).toContain(".sl-gut { flex: none; width: 28px; margin-right: 8px;");
-    expect(tab).toContain('<span className="sl-gut" aria-hidden="true" />');
   });
 
   it("unit-edit lot summary: Edit lot shares only the title line; CSS middot before lot total only when paid, hidden <700px", () => {

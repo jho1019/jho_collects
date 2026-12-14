@@ -10,7 +10,7 @@ import { PHOTO_ACCEPT, type PhotoView } from "@/lib/sealed-images/photoState";
 // app/(app)/inventory/sealed.css. State lives in lib/sealed-images/
 // photoState.ts; this file only renders it.
 //
-//   SealedThumb      Sealed tab: group headers and standalone rows only.
+//   SealedThumb      Sealed tab: group headers only (qty-1 groups have one too).
 //                    Hover (fine pointer, 300 ms) → 200px preview of the main
 //                    image; click / tap → PhotoLightbox. No photo → the dashed
 //                    empty square, not interactive.
