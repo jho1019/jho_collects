@@ -311,7 +311,11 @@ export type SealedRow = SealedViewUnit & {
 export type SealedGroup = {
   /** lot_id, or `unit-{id}` for a standalone unit. */
   key: string;
-  /** "lot" = header + unit rows; "single" = one row, name + sub-line baked in. */
+  /**
+   * "lot" = 2+ units; "single" = qty 1 (a lot of one or no lot_id). Both render
+   * as the same collapsible header + unit rows; "single" only drops the "× N",
+   * starts collapsed, and its one pencil (on the header) is the combined form.
+   */
   kind: "lot" | "single";
   lot_id: string | null;
   product_name: string;
@@ -325,7 +329,10 @@ export type SealedGroup = {
   money: SealedMoney;
   /** Every unit is opened / sold. */
   dim: boolean;
-  /** Daisy: expanded by default when the lot has 3 units or fewer. */
+  /**
+   * Daisy: a lot is expanded by default when it has 3 units or fewer. A qty-1
+   * group starts collapsed (Johnny, Dec 2026: every sealed card looks the same).
+   */
   defaultOpen: boolean;
 };
 
@@ -335,7 +342,7 @@ export function sealedSubline(u: Pick<SealedViewUnit, "year" | "manufacturer" | 
 
 /**
  * Lot groups for the Sealed tab. A lot of one and a unit with no lot_id are
- * both "single" (no header). Units sort live-first then est desc; groups
+ * both "single" (same header + unit row as a lot, collapsed). Units sort live-first then est desc; groups
  * sort live-first, then by their best unit's est (desc), then by id, so
  * fully opened / sold lots sink to the bottom.
  */
@@ -355,7 +362,7 @@ export function buildSealedGroups(units: SealedViewUnit[]): SealedGroup[] {
       count: rows.length,
       money: sealedMoney(rows),
       dim: lot.on_hand === 0,
-      defaultOpen: rows.length <= 3,
+      defaultOpen: rows.length > 1 && rows.length <= 3,
     };
   });
   return groups.sort((a, b) => {

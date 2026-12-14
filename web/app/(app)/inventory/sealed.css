@@ -55,7 +55,7 @@ table.sl-tb td { height: 48px; }
   height: 56px; padding: 0 16px 0 0; background: var(--color-board);
   border-top: 1px solid rgb(255 255 255 / 0.08); border-bottom: 1px solid var(--color-grid);
 }
-/* Row rail (lot headers + standalone rows): [28px chevron col] 8 [44 thumb] 12
+/* Row rail (every group header, qty 1 included): [28px chevron col] 8 [44 thumb] 12
    [title]. The UNIT # header starts on the thumb's left edge (28 + 8). */
 .sl-ghi { display: flex; align-items: center; gap: 0; min-width: 0; }
 .sl-tb th.sl-uh { padding-left: 36px; }
@@ -64,8 +64,8 @@ table.sl-tb td { height: 48px; }
   font-weight: 800; font-size: 18px; line-height: 1.15; letter-spacing: 0.03em; text-transform: uppercase;
   color: var(--color-ink); overflow-wrap: anywhere;
 }
-/* Desktop table only (standalone row + lot header): cap long names so they
-   don't crowd STATUS at 1280. Mobile cards (.sl-mgh1 / .sl-mun) are untouched. */
+/* Desktop table only (group header): cap long names so they don't crowd
+   STATUS at 1280. Mobile cards (.sl-mgh1) are untouched. */
 .sl-tb .sl-name { max-width: 300px; padding-right: 16px; }
 .sl-x { font: 600 13px var(--font-mono); letter-spacing: 0; color: var(--color-sealed); white-space: nowrap; }
 .sl-sub {
@@ -82,9 +82,7 @@ table.sl-tb td { height: 48px; }
 .sl-lotm small {
   font: 600 10px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-ink-muted);
 }
-.sl-tb tr.sl-u > td:first-child { box-shadow: inset 2px 0 0 var(--color-sealed); padding-left: 16px; }
-.sl-tb tr.sl-u.sl-single > td:first-child { padding-left: 0; }
-.sl-tb tr.sl-u:not(.sl-single) > td:first-child { padding-left: 26px; }
+.sl-tb tr.sl-u > td:first-child { box-shadow: inset 2px 0 0 var(--color-sealed); padding-left: 26px; }
 .sl-idx { display: inline-flex; align-items: center; gap: 2px; font: 600 12.5px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sl-dim { opacity: 0.55; }
 tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
@@ -173,7 +171,6 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
   box-shadow: inset 2px 0 0 var(--color-sealed); border-top: 1px solid var(--color-grid);
 }
 .sl-mlot .sl-mu { margin-left: 16px; }
-.sl-mu.sl-single { border: 1px solid var(--color-line); border-radius: 4px; }
 .sl-mu1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sl-mu1 .tg { margin-left: 0; }
 .sl-mu2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
@@ -227,16 +224,15 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 }
 .se-pen:hover { color: var(--color-amber); }
 .se-pen:hover > span { border-color: var(--color-line); background: var(--color-cell); }
-/* Far-right action column: 44px on every row (lot header, standalone, unit). */
+/* Far-right action column: 44px on every row (group header, unit). */
 .sl-tb td.se-pen-td, .sl-tb th.se-pen-th { width: 44px; min-width: 44px; padding: 0; text-align: right; }
 .sl-tb tr.sl-gh td.se-pen-td { padding: 0; }
 .sl-tb td.se-pen-td > .se-pen { vertical-align: middle; }
 .sl-mu { position: relative; }
 .sl-mu > .se-pen { position: absolute; top: 0; right: 0; }
-.sl-mu > .sl-mun, .sl-mu > .sl-mu1:first-of-type { padding-right: 36px; }
-.sl-mu.sl-single > .sl-mu1 { padding-right: 0; }
+.sl-mu > .sl-mu1:first-of-type { padding-right: 36px; }
 /* 390 lot header: pencil pinned right (flex, not absolute) with the chevron
-   4px to its left, so the right edge matches the standalone / unit cards. */
+   4px to its left, so the right edge matches the unit cards. */
 .sl-mghw > .se-pen { margin-left: 4px; }
 
 /* new / edited rows: 1s violet left-rule pulse */
@@ -488,12 +484,10 @@ tbody.sl-dim .sl-dim, .sl-mlot.sl-dim .sl-dim { opacity: 1; }
 button.sp-thumb { cursor: zoom-in; }
 @media (hover: hover) { button.sp-thumb:hover { border-color: var(--color-ink-muted); } }
 
-/* placement: 1280 lot header (chevron col · thumb ·12px· name) and standalone
-   row (empty 28px col · thumb ·12px· name); 390 top-aligned with the 2-line
-   name block, flush left (no chevron gutter). */
-.sl-ghi > .sp-sq, .sl-thn > .sp-sq { margin-right: 12px; }
-.sl-thn { display: flex; align-items: center; gap: 0; min-width: 0; }
-.sl-gut { flex: none; width: 28px; margin-right: 8px; align-self: stretch; }
+/* placement: 1280 group header, qty 1 included (chevron col · thumb ·12px·
+   name); 390 top-aligned with the 2-line name block, flush left (no chevron
+   gutter). */
+.sl-ghi > .sp-sq { margin-right: 12px; }
 .sl-mghw { display: flex; align-items: flex-start; background: var(--color-board); border-top: 1px solid rgb(255 255 255 / 0.08); }
 .sl-mghw > .sp-sq { margin: 8px 0 0 12px; }
 .sl-mghw > .sl-mgh {
@@ -502,8 +496,6 @@ button.sp-thumb { cursor: zoom-in; }
 }
 .sl-mghb { flex: 1; min-width: 0; display: grid; gap: 4px; padding: 8px 0 8px 12px; }
 .sl-mchev { flex: none; width: 32px; height: 44px; display: grid; place-items: center; color: var(--color-ink-muted); }
-.sl-mu.sl-single { padding-left: 12px; }
-.sl-mun { display: flex; align-items: flex-start; gap: 12px; }
 
 /* hover preview: main image, portalled to <body> so no overflow clips it */
 .sp-pop {

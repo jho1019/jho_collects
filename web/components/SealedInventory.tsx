@@ -29,9 +29,10 @@ import {
 // lib/sealedView.ts; this filters (client-side, the rows are already loaded)
 // and lays out. Writes go only through components/SealedEditor.tsx (server
 // actions in app/(app)/inventory/sealedActions.ts): "+ ADD SEALED" on the tab
-// row, a pencil per unit row (UNIT EDIT), per lot header (LOT EDIT) and one
-// per standalone unit (both sections). Two layouts: a table from 700px up, a
-// stacked list below (the 390px spec).
+// row, a pencil per unit row (UNIT EDIT) and per lot header (LOT EDIT). A qty-1
+// group renders as the same collapsible lot header + unit row (no "× N",
+// collapsed by default) with one pencil, on its header: the combined form. Two
+// layouts: a table from 700px up, a stacked list below (the 390px spec).
 
 type Open = (t: SealedEditTarget) => void;
 
@@ -306,48 +307,29 @@ export default function SealedInventory({
                   </th>
                 </tr>
               </thead>
-              {groups.map((g) =>
-                g.kind === "lot" ? (
-                  <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} all={units} onEdit={open} pulse={pulse} photos={photos} />
-                ) : (
-                  <tbody key={g.key}>
-                    <UnitTr u={g.rows[0]} single={g} all={units} onEdit={open} pulse={pulse} photos={photos} />
-                  </tbody>
-                ),
-              )}
+              {/* Every group, qty 1 included, is a collapsible lot header + unit rows. */}
+              {groups.map((g) => (
+                <LotBody key={g.key} g={g} open={isOpen(g)} onToggle={() => toggle(g)} all={units} onEdit={open} pulse={pulse} photos={photos} />
+              ))}
             </table>
           </div>
 
           {/* ------------------------------------------------ below 700px */}
           <div className="sm-only sl-list">
-            {groups.map((g) =>
-              g.kind === "lot" ? (
-                <LotCard
-                  key={g.key}
-                  g={g}
-                  open={isOpen(g)}
-                  onToggle={() => toggle(g)}
-                  detail={detail}
-                  onDetail={(id) => setDetail((d) => ({ ...d, [id]: !d[id] }))}
-                  all={units}
-                  onEdit={open}
-                  pulse={pulse}
-                  photos={photos}
-                />
-              ) : (
-                <UnitCard
-                  key={g.key}
-                  u={g.rows[0]}
-                  single={g}
-                  open={!!detail[g.rows[0].id]}
-                  onDetail={() => setDetail((d) => ({ ...d, [g.rows[0].id]: !d[g.rows[0].id] }))}
-                  all={units}
-                  onEdit={open}
-                  pulse={pulse}
-                  photos={photos}
-                />
-              ),
-            )}
+            {groups.map((g) => (
+              <LotCard
+                key={g.key}
+                g={g}
+                open={isOpen(g)}
+                onToggle={() => toggle(g)}
+                detail={detail}
+                onDetail={(id) => setDetail((d) => ({ ...d, [id]: !d[id] }))}
+                all={units}
+                onEdit={open}
+                pulse={pulse}
+                photos={photos}
+              />
+            ))}
           </div>
         </>
       )}
@@ -373,7 +355,8 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedG
               <SealedThumb image={photos?.[g.key]?.shown} name={g.product_name} size="lg" />
               <div className="min-w-0" data-sealed-title="">
                 <div className="sl-name">
-                  {g.product_name} <span className="sl-x">× {g.count}</span>
+                  {g.product_name}
+                  <Qty g={g} />
                 </div>
                 <Subline g={g} />
               </div>
@@ -381,11 +364,7 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedG
             </div>
           </td>
           <td className="se-pen-td">
-            <Pencil
-              label={`Edit lot ${g.product_name}`}
-              testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
-              onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
-            />
+            <GroupPencil g={g} all={all} onEdit={onEdit} />
           </td>
         </tr>
       </tbody>
@@ -398,62 +377,54 @@ function LotBody({ g, open, onToggle, all, onEdit, pulse, photos }: { g: SealedG
   );
 }
 
-/** Unit row pencil: UNIT EDIT; a standalone unit's one pencil: the combined form. */
-function editUnit(u: SealedRow, g: SealedGroup, all: SealedViewUnit[], onEdit: Open, single: boolean) {
-  const units = lotUnits(all, g);
-  const unit = units.find((x) => x.id === u.id) ?? stripRow(u);
-  onEdit(single ? { mode: "combined", units, unit } : { mode: "unit", units, unit, index: u.index });
+/**
+ * Group header pencil: a lot opens LOT EDIT; a qty-1 group (lot of one or no
+ * lot_id) opens the combined product + unit form, its only pencil.
+ */
+function GroupPencil({ g, all, onEdit }: { g: SealedGroup; all: SealedViewUnit[]; onEdit: Open }) {
+  const testId = `lot-pencil-${g.lot_id ?? g.rows[0].id}`;
+  if (g.kind === "single") {
+    const onClick = () => {
+      const units = lotUnits(all, g);
+      const unit = units.find((x) => x.id === g.rows[0].id) ?? stripRow(g.rows[0]);
+      onEdit({ mode: "combined", units, unit });
+    };
+    return <Pencil label={`Edit ${g.product_name}`} testId={testId} onClick={onClick} />;
+  }
+  return <Pencil label={`Edit lot ${g.product_name}`} testId={testId} onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })} />;
 }
-function unitPencil(u: SealedRow, g: SealedGroup, all: SealedViewUnit[], onEdit: Open, single: boolean) {
-  return single ? (
-    <Pencil
-      label={`Edit ${g.product_name}`}
-      testId={`lot-pencil-${g.lot_id ?? u.id}`}
-      onClick={() => editUnit(u, g, all, onEdit, true)}
-    />
-  ) : (
-    <Pencil
-      label={`Edit unit ${u.index} of ${g.count}, ${g.product_name}`}
-      testId={`unit-pencil-${u.id}`}
-      onClick={() => editUnit(u, g, all, onEdit, false)}
-    />
+
+/** "× N" after a lot's name; nothing for qty 1. */
+function Qty({ g }: { g: SealedGroup }) {
+  if (g.kind === "single") return null;
+  return (
+    <>
+      {" "}
+      <span className="sl-x">× {g.count}</span>
+    </>
   );
 }
 
-function UnitTr({
-  u,
-  count,
-  single,
-  group,
-  all,
-  onEdit,
-  pulse,
-  photos,
-}: { u: SealedRow; count?: number; single?: SealedGroup; group?: SealedGroup } & EditProps) {
-  const g = (single ?? group)!;
+/** Unit row pencil: UNIT EDIT. A qty-1 group has none: its header pencil is the combined form. */
+function unitPencil(u: SealedRow, g: SealedGroup, all: SealedViewUnit[], onEdit: Open) {
+  if (g.kind === "single") return null;
+  const onClick = () => {
+    const units = lotUnits(all, g);
+    const unit = units.find((x) => x.id === u.id) ?? stripRow(u);
+    onEdit({ mode: "unit", units, unit, index: u.index });
+  };
+  return <Pencil label={`Edit unit ${u.index} of ${g.count}, ${g.product_name}`} testId={`unit-pencil-${u.id}`} onClick={onClick} />;
+}
+
+function UnitTr({ u, count, group: g, all, onEdit, pulse }: { u: SealedRow; count: number; group: SealedGroup } & EditProps) {
   return (
-    <tr className={`sl-u${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row={single ? "standalone" : "unit"}>
+    <tr className={`sl-u${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row="unit">
       <td>
-        {single ? (
-          <div className="sl-thn">
-            {/* Empty chevron column so the thumb / title share the lot headers' rail. */}
-            <span className="sl-gut" aria-hidden="true" />
-            <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="lg" />
-            <div className="min-w-0" data-sealed-title="">
-              <div className="sl-name">
-                {single.product_name}
-                <Notes u={u} />
-              </div>
-              <Subline g={single} pc={u.category === "pc"} />
-            </div>
-          </div>
-        ) : (
-          <span className="sl-idx">
-            {u.index}/{count}
-            {u.category === "pc" && <span className="tg sl-pc">PC</span>}
-            <Notes u={u} />
-          </span>
-        )}
+        <span className="sl-idx">
+          {u.index}/{count}
+          {u.category === "pc" && <span className="tg sl-pc">PC</span>}
+          <Notes u={u} />
+        </span>
       </td>
       <td>
         <StatusPill u={u} />
@@ -470,7 +441,7 @@ function UnitTr({
       </td>
       <td className="mute">{u.location ?? "—"}</td>
       <td className="r mute sl-m">{u.acquired_on ?? "—"}</td>
-      <td className="se-pen-td">{unitPencil(u, g, all, onEdit, !!single)}</td>
+      <td className="se-pen-td">{unitPencil(u, g, all, onEdit)}</td>
     </tr>
   );
 }
@@ -504,7 +475,8 @@ function LotCard({
         <span className="sl-mghb" data-sealed-title="">
           <span className="sl-mgh1">
             <span className="sl-name">
-              {g.product_name} <span className="sl-x">× {g.count}</span>
+              {g.product_name}
+              <Qty g={g} />
             </span>
           </span>
           <span className="sl-mgh2">
@@ -518,11 +490,7 @@ function LotCard({
           <span className={`sl-chev${open ? "" : " sl-shut"}`}>▾</span>
         </span>
       </button>
-      <Pencil
-        label={`Edit lot ${g.product_name}`}
-        testId={`lot-pencil-${g.lot_id ?? g.rows[0].id}`}
-        onClick={() => onEdit({ mode: "lot", units: lotUnits(all, g) })}
-      />
+      <GroupPencil g={g} all={all} onEdit={onEdit} />
       </div>
       <div id={id} hidden={!open}>
         <p className="sl-mlm">
@@ -549,45 +517,30 @@ function LotCard({
 function UnitCard({
   u,
   count,
-  single,
-  group,
+  group: g,
   open,
   onDetail,
   all,
   onEdit,
   pulse,
-  photos,
 }: {
   u: SealedRow;
-  count?: number;
-  single?: SealedGroup;
-  group?: SealedGroup;
+  count: number;
+  group: SealedGroup;
   open: boolean;
   onDetail: () => void;
 } & EditProps) {
   const id = useId();
-  const g = (single ?? group)!;
   return (
-    <div className={`sl-mu${single ? " sl-single" : ""}${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row={single ? "standalone" : "unit"}>
-      {unitPencil(u, g, all, onEdit, !!single)}
-      {single && (
-        <div className="sl-mun">
-          <SealedThumb image={photos?.[single.key]?.shown} name={single.product_name} size="sm" />
-          <div className="min-w-0" data-sealed-title="">
-            <div className="sl-name">{single.product_name}</div>
-            <Subline g={single} pc={u.category === "pc"} />
-          </div>
-        </div>
-      )}
+    <div className={`sl-mu${u.dim ? " sl-dim" : ""}${pulse(u.id)}`} data-sealed-row="unit">
+      {unitPencil(u, g, all, onEdit)}
       <div className="sl-mu1">
-        {!single && (
-          <span className="sl-idx">
-            {u.index}/{count}
-          </span>
-        )}
+        <span className="sl-idx">
+          {u.index}/{count}
+        </span>
         <StatusPill u={u} />
         <IntentTag intent={u.intent} />
-        {!single && u.category === "pc" && <span className="tg sl-pc">PC</span>}
+        {u.category === "pc" && <span className="tg sl-pc">PC</span>}
       </div>
       <div className="sl-mu2">
         <span className="sl-m">
@@ -645,12 +598,11 @@ function Chevron({ open, onClick, controls, label }: { open: boolean; onClick: (
   );
 }
 
-function Subline({ g, pc = false }: { g: Pick<SealedGroup, "subline" | "product_type">; pc?: boolean }) {
+function Subline({ g }: { g: Pick<SealedGroup, "subline" | "product_type"> }) {
   return (
     <div className="sl-sub">
       {g.subline && <span>{g.subline}</span>}
       <span className="tg sl-type">{g.product_type}</span>
-      {pc && <span className="tg sl-pc">PC</span>}
     </div>
   );
 }

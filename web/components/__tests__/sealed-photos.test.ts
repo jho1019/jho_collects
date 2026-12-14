@@ -19,10 +19,9 @@ describe("sealed photos wiring", () => {
     expect(page).toContain("photos={photos}");
   });
 
-  it("thumbs on lot headers and standalone rows only (4 places), never unit rows", () => {
-    expect(tab.match(/<SealedThumb /g)).toHaveLength(4);
+  it("thumbs on group headers only (1280 + 390; qty-1 groups use the same header), never unit rows", () => {
+    expect(tab.match(/<SealedThumb /g)).toHaveLength(2);
     expect(tab.match(/photos\?\.\[g\.key\]/g)).toHaveLength(2);
-    expect(tab.match(/photos\?\.\[single\.key\]/g)).toHaveLength(2);
   });
 
   it("list img is lazy, async, the thumb URL, alt = product name", () => {

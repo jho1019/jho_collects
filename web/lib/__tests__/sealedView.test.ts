@@ -234,11 +234,19 @@ describe("buildSealedGroups", () => {
     ]);
   });
 
-  it("expanded by default only for lots of 3 or fewer", () => {
+  it("expanded by default only for lots of 2-3 units; qty 1 starts collapsed", () => {
+    const two = Array.from({ length: 2 }, () => unit({ lot_id: "W" }));
     const three = Array.from({ length: 3 }, () => unit({ lot_id: "T" }));
     const four = Array.from({ length: 4 }, () => unit({ lot_id: "F" }));
-    const g = buildSealedGroups([...three, ...four]);
-    expect(Object.fromEntries(g.map((x) => [x.lot_id, x.defaultOpen]))).toEqual({ T: true, F: false });
+    const one = unit({ lot_id: "O" });
+    const g = buildSealedGroups([...two, ...three, ...four, one, unit({})]);
+    expect(Object.fromEntries(g.map((x) => [x.key, x.defaultOpen]))).toEqual({
+      W: true,
+      T: true,
+      F: false,
+      O: false,
+      [g.find((x) => x.lot_id == null)!.key]: false,
+    });
   });
 
   it("lot money is over held units only", () => {
