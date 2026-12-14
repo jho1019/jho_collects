@@ -169,9 +169,11 @@ send only the fields that changed.
 | Qty-1 (lot of 1 or no `lot_id`) header pencil | Both sections | Lot part first, then the unit part. A unit with no `lot_id` shows its product fields read-only. Its unit row has no pencil of its own. |
 
 Qty-1 groups render with the same collapsible lot header as a multi-unit lot
-(thumb, name, type, GAP, chevron, pencil; no "× N"), collapsed by default;
-expanding shows the same COST · EST line and unit row a lot shows. Lots of 2–3
-units still open by default, 4+ start collapsed.
+(thumb, name, type, GAP, chevron, pencil; no "× N"); expanding shows the same
+COST · EST line and unit row a lot shows. Every sealed card starts collapsed,
+whatever its unit count (Johnny, Dec 14 2026); the chevron / title expands it.
+This departs from Daisy's spec, which had lots of 3 units or fewer expanded by
+default and a lot of one / null `lot_id` as a single row.
 
 Est value: typing a value different from the stored one makes it manual
 (violet M, "Manual · today"). A stored non-manual estimate shows as

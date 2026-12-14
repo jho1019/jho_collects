@@ -120,7 +120,7 @@ export default function SealedInventory({
   }, [flash, units]);
   const pulse = (id: number) => (flash.ids.has(id) ? " se-pulse" : "");
   const [filters, setFilters] = useState<SealedFilters>(NO_SEALED_FILTERS);
-  // Collapse state per lot; unset = the group's default (open when <= 3 units).
+  // Collapse state per lot; unset = the group's default (collapsed; Johnny, Dec 14 2026).
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
   // 390px: which unit rows show their location / acquired / notes.
   const [detail, setDetail] = useState<Record<number, boolean>>({});

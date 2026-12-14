@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -100,11 +102,37 @@ describe("qty-1 sealed group renders like a lot", () => {
     expect(card("Lotless Mosaic Mega")).toContain(`data-testid="lot-pencil-${noLot.id}"`);
   });
 
-  it("390: the qty>1 lot keeps its × N and stays open by default (<= 3 units)", () => {
+  it("390: the qty>1 lot keeps its × N and starts collapsed too (Johnny, Dec 14 2026)", () => {
     const c = card(TWO);
-    expect(c).toContain('class="sl-mgh" aria-expanded="true"');
+    expect(c).toContain('class="sl-mgh" aria-expanded="false"');
+    expect(c).toContain("sl-chev sl-shut");
     expect(c).toContain(`${TWO} <span class="sl-x">× 2</span>`);
+    expect(c).toMatch(/<div id="[^"]+" hidden="">\s*<p class="sl-mlm">/);
     expect(c.match(/data-testid="unit-pencil-/g)).toHaveLength(2);
+  });
+
+  it("expand still wired: every toggle's aria-controls names a hidden body, and clicks flip the group", () => {
+    // Markup: each collapsed toggle (mobile title button, desktop chevron)
+    // controls a body that exists and is hidden.
+    for (const m of [mobile, desktop]) {
+      const ids = [
+        ...m.matchAll(/(?:class="sl-mgh"|data-sealed-chevron="") aria-expanded="(\w+)" aria-controls="([^"]+)"/g),
+      ].map((x) => {
+        expect(x[1]).toBe("false");
+        return x[2];
+      });
+      expect(ids).toHaveLength(3);
+      for (const id of ids) expect(m).toContain(`id="${id}" hidden=""`);
+    }
+    // Click handler (no DOM in this suite, so checked at source): both toggle
+    // buttons call onToggle, which flips that group's entry in openMap,
+    // seeded from defaultOpen.
+    const src = readFileSync(fileURLToPath(new URL("../SealedInventory.tsx", import.meta.url)), "utf8");
+    expect(src).toContain("const isOpen = (g: SealedGroup) => openMap[g.key] ?? g.defaultOpen;");
+    expect(src).toContain("setOpenMap((m) => ({ ...m, [g.key]: !isOpen(g) }))");
+    expect(src).toMatch(/className="sl-mgh" aria-expanded=\{open\} aria-controls=\{id\} onClick=\{onToggle\}/);
+    expect(src.match(/onToggle=\{\(\) => toggle\(g\)\}/g)).toHaveLength(2);
+    expect(src).toMatch(/<Chevron[^>]*onClick=\{onToggle\}/);
   });
 
   it("1280: qty 1 is a lot header (chevron collapsed, thumb, LotMoney gap), unit row hidden", () => {
@@ -117,6 +145,8 @@ describe("qty-1 sealed group renders like a lot", () => {
     expect(b).not.toContain("sl-x");
     expect(b).toMatch(/<tbody id="[^"]+" hidden=""><tr class="sl-u" data-sealed-row="unit">/);
     expect(b).not.toContain("unit-pencil-");
-    expect(body(TWO)).toMatch(/aria-expanded="true"[^>]*aria-label="Collapse Pair Select Blaster"/);
+    // The x2 lot starts collapsed too, its unit rows hidden.
+    expect(body(TWO)).toMatch(/aria-expanded="false"[^>]*aria-label="Expand Pair Select Blaster"/);
+    expect(body(TWO)).toMatch(/<tbody id="[^"]+" hidden=""><tr class="sl-u" data-sealed-row="unit">/);
   });
 });

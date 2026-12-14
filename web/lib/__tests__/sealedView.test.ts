@@ -234,15 +234,15 @@ describe("buildSealedGroups", () => {
     ]);
   });
 
-  it("expanded by default only for lots of 2-3 units; qty 1 starts collapsed", () => {
+  it("every group starts collapsed: qty 1, 2, 3 and 4 units (Johnny, Dec 14 2026)", () => {
     const two = Array.from({ length: 2 }, () => unit({ lot_id: "W" }));
     const three = Array.from({ length: 3 }, () => unit({ lot_id: "T" }));
     const four = Array.from({ length: 4 }, () => unit({ lot_id: "F" }));
     const one = unit({ lot_id: "O" });
     const g = buildSealedGroups([...two, ...three, ...four, one, unit({})]);
     expect(Object.fromEntries(g.map((x) => [x.key, x.defaultOpen]))).toEqual({
-      W: true,
-      T: true,
+      W: false,
+      T: false,
       F: false,
       O: false,
       [g.find((x) => x.lot_id == null)!.key]: false,

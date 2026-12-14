@@ -330,8 +330,10 @@ export type SealedGroup = {
   /** Every unit is opened / sold. */
   dim: boolean;
   /**
-   * Daisy: a lot is expanded by default when it has 3 units or fewer. A qty-1
-   * group starts collapsed (Johnny, Dec 2026: every sealed card looks the same).
+   * Always false: Johnny (Dec 14 2026) wants every sealed card collapsed by
+   * default, lots of 2-3 units included. This departs from Daisy's spec (lots
+   * of <= 3 units expanded by default). Kept as the seed for the per-group
+   * toggle in SealedInventory (openMap[key] ?? defaultOpen).
    */
   defaultOpen: boolean;
 };
@@ -342,7 +344,8 @@ export function sealedSubline(u: Pick<SealedViewUnit, "year" | "manufacturer" | 
 
 /**
  * Lot groups for the Sealed tab. A lot of one and a unit with no lot_id are
- * both "single" (same header + unit row as a lot, collapsed). Units sort live-first then est desc; groups
+ * both "single" (same header + unit row as a lot). Every group starts
+ * collapsed (Johnny, Dec 14 2026). Units sort live-first then est desc; groups
  * sort live-first, then by their best unit's est (desc), then by id, so
  * fully opened / sold lots sink to the bottom.
  */
@@ -362,7 +365,7 @@ export function buildSealedGroups(units: SealedViewUnit[]): SealedGroup[] {
       count: rows.length,
       money: sealedMoney(rows),
       dim: lot.on_hand === 0,
-      defaultOpen: rows.length > 1 && rows.length <= 3,
+      defaultOpen: false,
     };
   });
   return groups.sort((a, b) => {
