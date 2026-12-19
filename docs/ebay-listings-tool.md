@@ -489,6 +489,14 @@ card -> payloads), `listing-actions/propose.ts` (proposals),
    `card_id` only (no listing id, offer id or SKU). `params.price` is required
    and is the only price ever listed: `est_value` / `list_price` are never
    read. Ungraded cards also need `params.card_condition` (never defaulted).
+   Optional `params.fulfillment_policy_id` picks the shipping policy for this
+   listing (otherwise env / `ebay_config`, as before; never auto-picked). Rule
+   approved Dec 15: raw and <= $20 -> `281678430016` "Raw - Envelope"; graded
+   or > $20 -> `281678431016` "Slabs - Tracked". The preview shows the rule's
+   suggestion as a warning when it differs, and Raw - Envelope on a graded or
+   > $20 card is a `fulfillment_policy_mismatch` that blocks execution. The
+   override is in the payload hash (offer policy ids), so the executor sends
+   exactly the approved policy.
    pc cards are blocked; one open create per card. The result has
    `preview.create` (title, aspects, condition, policies, photo count, the
    exact payloads) and **`preview_text`**, which Bowser Jr. pastes into chat.

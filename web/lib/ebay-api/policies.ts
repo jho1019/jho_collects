@@ -13,7 +13,9 @@ import type { PolicyIds } from "./cdp/payloads";
 // FULFILLMENT IS NEVER AUTO-PICKED. The seller's existing shipping policy is
 // eBay Standard Envelope, which is wrong for the mid-tier cards this import
 // is for, and a lookup that found exactly one policy would select it silently.
-// A real import with no configured fulfillment policy refuses instead.
+// A real import with no configured fulfillment policy refuses instead. Card
+// creates may name one explicitly (params.fulfillment_policy_id -> request
+// override; card-listing/fulfillment.ts), which is still never auto-picked.
 //
 // Payment, return and location may be auto-resolved, but only when the
 // account has exactly ONE candidate; zero or several is a clear error.

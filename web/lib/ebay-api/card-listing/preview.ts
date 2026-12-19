@@ -8,6 +8,8 @@ export interface PolicyLine {
   name: PolicyName;
   id: string | null;
   source: PolicySource;
+  /** Known policy name (fulfillment.ts KNOWN_FULFILLMENT_POLICIES), when there is one. */
+  label?: string | null;
 }
 
 export function previewText(l: CardListing, o: { policies: PolicyLine[]; actionId?: number | null }): string {
@@ -25,7 +27,9 @@ export function previewText(l: CardListing, o: { policies: PolicyLine[]; actionI
   lines.push("Aspects:");
   for (const [k, v] of Object.entries(l.aspects)) lines.push(`  ${k}: ${v.join(", ")}`);
   lines.push("Policies:");
-  for (const p of o.policies) lines.push(`  ${p.name}: ${p.id ? `${p.id} (from ${p.source})` : "MISSING"}`);
+  for (const p of o.policies) {
+    lines.push(`  ${p.name}: ${p.id ? `${p.id}${p.label ? ` "${p.label}"` : ""} (from ${p.source === "request" ? "request: params.fulfillment_policy_id" : p.source})` : "MISSING"}`);
+  }
   const front = l.photos.some((p) => p.side === "front");
   lines.push(`Photos:    ${l.photos.length} (${l.photos.map((p) => `${p.side}/${p.source}`).join(", ") || "none"})${front ? "" : " — WARNING: no front photo, cannot execute"}`);
   lines.push(`SKU:       ${l.sku}${l.sku_source === "generated" ? " (generated; written to cards.sku only when the create executes)" : " (cards.sku)"}`);

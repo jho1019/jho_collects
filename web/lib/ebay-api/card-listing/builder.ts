@@ -3,6 +3,10 @@ import { parsePrice } from "../money";
 import { ApiError } from "../errors";
 import { buildCondition, GRADE_ASPECT_VALUES, GRADER_ASPECT_NAMES } from "../cdp/conditions";
 import { DEFAULT_CATEGORY_ID, type InventoryItemPayload, type OfferPayload, type PolicyIds } from "../cdp/payloads";
+import {
+  fulfillmentPolicyName, needsTrackedShipping, RAW_ENVELOPE_MAX_PRICE, RAW_ENVELOPE_POLICY_ID, recommendedFulfillmentPolicy,
+  SLABS_TRACKED_POLICY_ID,
+} from "./fulfillment";
 
 // One `cards` row (+ its card_primary_images rows) -> the exact Sell Inventory
 // API payloads for a NEW listing:
@@ -72,7 +76,8 @@ export type BuilderError =
   | { code: "invalid_title"; message: string }
   | { code: "condition"; message: string }
   | { code: "personal_collection"; message: string }
-  | { code: "card_sold"; message: string };
+  | { code: "card_sold"; message: string }
+  | { code: "fulfillment_policy_mismatch"; message: string };
 
 export type BuilderErrorCode = BuilderError["code"];
 
@@ -164,29 +169,52 @@ export function trimToWords(s: string, max: number): string {
   return (at > 0 ? cut.slice(0, at) : s.slice(0, max)).replace(/[\s,;:/-]+$/, "");
 }
 
+/** Leading words of `s` that fit in `max` chars, never cutting a word; "" if not even the first fits. */
+function wordPrefix(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let out = "";
+  for (const w of s.split(" ")) {
+    const next = out ? `${out} ${w}` : w;
+    if (next.length > max) break;
+    out = next;
+  }
+  return out.replace(/[\s,;:/&+-]+$/, "");
+}
+
+/** True when `set` already begins with `year` as a whole token ("2023" + "2023-24 Donruss Optic"). */
+export function setStartsWithYear(set: string, year: string): boolean {
+  return !!year && set.startsWith(year) && (set.length === year.length || /[\s/-]/.test(set[year.length]));
+}
+
 /**
- * "1998 Bowman Chrome #1 Peyton Manning Refractor PSA 10". Grader + grade are
- * kept whole when the title is too long (they matter most on a slab); the
- * descriptive part is trimmed at a word boundary. Falls back to cards.title
- * when the structured fields are empty.
+ * "1998 Bowman Chrome #1 Peyton Manning Refractor PSA 10". The year is left
+ * out when the set name already starts with it ("2023-24 Donruss Optic").
+ * Too long for 80 chars: drop the parallel first, then shorten the set name
+ * at a word boundary (dropping it if no word fits), and only then cut the end.
+ * Player, number and grader + grade survive. Falls back to cards.title when
+ * the structured fields are empty.
  */
 export function buildCardTitle(card: CardForListing): string {
   if (!clean(card.player) && !clean(card.set_name)) return trimToWords(clean(card.title), CARD_TITLE_MAX);
+  const year = clean(card.year);
   const num = clean(card.card_number);
   const set = clean(card.set_name);
   const slab = [clean(card.grader), clean(card.grade)].filter(Boolean).join(" ");
   const make = (s: string, parallel: string) =>
-    [clean(card.year), s, num ? `#${num.replace(/^#/, "")}` : "", clean(card.player), parallel, slab].filter(Boolean).join(" ");
-  // Too long: shorten the set name at a word boundary first, then drop the
-  // parallel, and only then cut the end. Player, number and grade survive.
+    [setStartsWithYear(s, year) ? "" : year, s, num ? `#${num.replace(/^#/, "")}` : "", clean(card.player), parallel, slab]
+      .filter(Boolean).join(" ");
   for (const parallel of [clean(card.parallel), ""]) {
     const full = make(set, parallel);
     if (full.length <= CARD_TITLE_MAX) return full;
-    const room = set.length - (full.length - CARD_TITLE_MAX);
-    const short = room > 0 ? trimToWords(set, room) : "";
-    if (short && (short === set || set.startsWith(`${short} `))) return make(short, parallel);
   }
-  return trimToWords(make(set, clean(card.parallel)), CARD_TITLE_MAX);
+  // Without the parallel and still too long: shorten the set. The year is
+  // re-added by make() if the shortened set no longer starts with it.
+  const over = make(set, "").length - CARD_TITLE_MAX;
+  for (let room = set.length - over; room > 0; room--) {
+    const short = wordPrefix(set, room);
+    if (short !== set && make(short, "").length <= CARD_TITLE_MAX) return make(short, "");
+  }
+  return trimToWords(make("", ""), CARD_TITLE_MAX);
 }
 
 const POLICY_FIELDS: [keyof PolicyIds, PolicyName][] = [
@@ -276,6 +304,25 @@ export function buildCardListing(input: CardListingInput): CardListing {
       message: `missing eBay listing config: ${missing.join(", ")}. Set them in ebay_config (POST /api/ebay/policies) or env ` +
         "(EBAY_FULFILLMENT_POLICY_ID, EBAY_PAYMENT_POLICY_ID, EBAY_RETURN_POLICY_ID, EBAY_MERCHANT_LOCATION_KEY). Fulfillment is never auto-picked.",
     });
+  }
+
+  // ---- shipping: Standard Envelope never for a slab or a card over $20 (fulfillment.ts)
+  const fulfillment = input.policies.fulfillmentPolicyId?.trim() || null;
+  if (fulfillment === RAW_ENVELOPE_POLICY_ID && (graded || (price !== null && needsTrackedShipping({ graded, price })))) {
+    errors.push({
+      code: "fulfillment_policy_mismatch",
+      message: `shipping policy ${RAW_ENVELOPE_POLICY_ID} "Raw - Envelope" (eBay Standard Envelope) is only for raw cards at ` +
+        `$${RAW_ENVELOPE_MAX_PRICE} or less; this card is ${graded ? "graded" : `$${price}`}. ` +
+        `Propose again with params.fulfillment_policy_id ${SLABS_TRACKED_POLICY_ID} ("Slabs - Tracked")`,
+    });
+  } else if (fulfillmentPolicyName(fulfillment) && price !== null) {
+    // Advisory only, and only between the two known policies: never auto-selected.
+    const rec = recommendedFulfillmentPolicy({ graded, price });
+    if (rec !== fulfillment) {
+      warnings.push(`shipping rule (raw and <= $${RAW_ENVELOPE_MAX_PRICE} -> Raw - Envelope, else Slabs - Tracked) suggests ` +
+        `${rec} "${fulfillmentPolicyName(rec)}", not ${fulfillment} "${fulfillmentPolicyName(fulfillment)}"; ` +
+        "not applied automatically: propose with params.fulfillment_policy_id to use it");
+    }
   }
 
   // ---- photos: front then back

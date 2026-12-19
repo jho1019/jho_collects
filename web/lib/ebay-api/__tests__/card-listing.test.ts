@@ -141,13 +141,14 @@ describe("titles", () => {
     const t = buildCardTitle(long);
     expect(t.length).toBeLessThanOrEqual(CARD_TITLE_MAX);
     expect(t.endsWith(" PSA 10")).toBe(true);
-    // Set trimming alone cannot fit the parallel, so the parallel goes; player, number and grade stay.
+    // The parallel goes first; still too long, so the set is shortened at a word boundary. Player, number and grade stay.
     expect(t).toBe("1998 Panini Prizm Draft Picks Collegiate #1 Christopher Abercrombie PSA 10");
     expect(build({ card: long }).title).toBe(t);
-    // Set trimming alone fits: the parallel is kept.
-    const t2 = buildCardTitle({ ...long, parallel: "Silver Prizm" });
-    expect(t2).toBe("1998 Panini Prizm Draft Picks #1 Christopher Abercrombie Silver Prizm PSA 10");
-    expect(t2.length).toBeLessThanOrEqual(CARD_TITLE_MAX);
+    // Even a short parallel is dropped before the set name is shortened.
+    expect(buildCardTitle({ ...long, parallel: "Silver Prizm" })).toBe(t);
+    // Dropping the parallel alone fits: the set name stays whole.
+    expect(buildCardTitle({ ...long, set_name: "Panini Prizm Draft Picks", parallel: "Red White and Blue Pulsar Refractor Die Cut Edition" }))
+      .toBe("1998 Panini Prizm Draft Picks #1 Christopher Abercrombie PSA 10");
   });
 
   it("falls back to cards.title when structured fields are empty", () => {

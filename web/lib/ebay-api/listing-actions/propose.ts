@@ -8,7 +8,10 @@ import { previewText, type PolicyLine } from "../card-listing/preview";
 import { ApiError } from "../errors";
 import { parsePrice } from "../money";
 import { assertSku } from "../offers";
-import { resolvePolicies, type ResolvedPolicies } from "../policies";
+import {
+  createPolicyOverrides, fulfillmentPolicyName, RAW_ENVELOPE_POLICY_ID, SLABS_TRACKED_POLICY_ID,
+} from "../card-listing/fulfillment";
+import { resolvePolicies, validId, type ResolvedPolicies } from "../policies";
 import { parseReason } from "../price";
 
 // Propose listing actions (schema/030 listing_actions). This module NEVER
@@ -35,7 +38,8 @@ const CARD_ACTIONS = new Set<ProposableAction>(["create", "publish"]);
 export const ENDING_REASONS = ["NotAvailable", "Incorrect", "LostOrBroken", "OtherListingError", "SellToHighBidder", "Sold"] as const;
 export const OPEN_STATUSES = ["proposed", "approved", "executing"] as const;
 
-const ITEM_KEYS = new Set(["action", "listing_id", "offer_id", "sku", "reason", "params", "card_id"]);
+const CREATE_PARAMS = new Set(["price", "card_condition", "fulfillment_policy_id"]);
+const ITEM_KEYS =new Set(["action", "listing_id", "offer_id", "sku", "reason", "params", "card_id"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_RE = /^\d{1,20}$/;
 
@@ -243,8 +247,11 @@ function parseCardItem(o: Record<string, unknown>, action: "create" | "publish",
   const pr = p as Record<string, unknown>;
   const params: Record<string, unknown> = {};
   if (action === "create") {
-    const extra = Object.keys(pr).filter((k) => k !== "price" && k !== "card_condition");
-    if (extra.length) throw new ApiError(400, "invalid_params", `create takes only params.price and params.card_condition (got ${extra.join(", ")})`);
+    const extra = Object.keys(pr).filter((k) => !CREATE_PARAMS.has(k));
+    if (extra.length) {
+      throw new ApiError(400, "invalid_params",
+        `create takes only params.price, params.card_condition and params.fulfillment_policy_id (got ${extra.join(", ")})`);
+    }
     if (pr.price === undefined || pr.price === null || pr.price === "") throw new ApiError(400, "invalid_params", "create needs params.price (the approved listing price)");
     params.price = parsePrice(pr.price, "price");
     if (pr.card_condition !== undefined && pr.card_condition !== null) {
@@ -252,6 +259,15 @@ function parseCardItem(o: Record<string, unknown>, action: "create" | "publish",
         throw new ApiError(400, "invalid_params", "card_condition must be a short string (ungraded cards only), e.g. \"near mint or better\"");
       }
       params.card_condition = pr.card_condition.trim();
+    }
+    // Explicit shipping policy for this listing (card-listing/fulfillment.ts). Never auto-picked.
+    if (pr.fulfillment_policy_id !== undefined) {
+      const f = pr.fulfillment_policy_id;
+      if (typeof f !== "string" || !validId(f.trim())) {
+        throw new ApiError(400, "invalid_params",
+          `fulfillment_policy_id must be an eBay policy id string, e.g. "${SLABS_TRACKED_POLICY_ID}" (Slabs - Tracked) or "${RAW_ENVELOPE_POLICY_ID}" (Raw - Envelope)`);
+      }
+      params.fulfillment_policy_id = f.trim();
     }
   } else if (Object.keys(pr).length) {
     throw new ApiError(400, "invalid_params", "publish takes no params");
@@ -353,11 +369,20 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
   // create previews: card data, photos, policies. Read-only; no eBay.
   const createIds = [...new Set(resolved.filter((r) => r.p.action === "create").map((r) => r.p.card_id!))];
   let listing: Awaited<ReturnType<ActionsRepo["listingData"]>> = { cards: [], images: [], warnings: [] };
-  let policies: ResolvedPolicies | null = null;
+  // Policies per distinct request override ("" = none: env / ebay_config, as before).
+  const policiesByOverride = new Map<string, ResolvedPolicies>();
   if (createIds.length) {
     listing = await deps.repo.listingData(owner, createIds);
-    policies = await resolvePolicies({ overrides: {}, env: deps.env ?? {}, config: await deps.repo.config(env), lookup: null });
+    const config = await deps.repo.config(env);
+    for (const r of resolved.filter((x) => x.p.action === "create")) {
+      const overrides = createPolicyOverrides(r.p.params);
+      const key = overrides.fulfillmentPolicyId ?? "";
+      if (!policiesByOverride.has(key)) {
+        policiesByOverride.set(key, await resolvePolicies({ overrides, env: deps.env ?? {}, config, lookup: null }));
+      }
+    }
   }
+  const policiesFor = (p: Parsed) => policiesByOverride.get(createPolicyOverrides(p.params).fulfillmentPolicyId ?? "") ?? null;
   const lById = new Map(listing.cards.map((c) => [c.id, c]));
 
   const toInsert: { index: number; row: ActionInsert }[] = [];
@@ -382,7 +407,7 @@ export async function proposeActions(deps: ProposeDeps, body: Record<string, unk
     }
     const pc = card?.category === "pc";
     if (CARD_ACTIONS.has(p.action)) {
-      const out = cardActionPreview(p, card!, pc, lById.get(card!.id) ?? null, listing, policies, deps, now);
+      const out = cardActionPreview(p, card!, pc, lById.get(card!.id) ?? null, listing, policiesFor(p), deps, now);
       if ("invalid" in out) {
         results.push({ index: p.index, status: "invalid", error: out.invalid });
         continue;
@@ -539,7 +564,10 @@ function cardActionPreview(
   }
   const policyLines: PolicyLine[] = ([
     ["fulfillment", "fulfillmentPolicyId"], ["payment", "paymentPolicyId"], ["return", "returnPolicyId"], ["location", "merchantLocationKey"],
-  ] as const).map(([name, f]) => ({ name, id: policies[f], source: policies.sources[f] }));
+  ] as const).map(([name, f]) => ({
+    name, id: policies[f], source: policies.sources[f],
+    ...(name === "fulfillment" && fulfillmentPolicyName(policies[f]) ? { label: fulfillmentPolicyName(policies[f]) } : {}),
+  }));
 
   for (const e of l.errors) base.flags.push(e.code);
   if (l.sku_source === "generated") base.flags.push("sku_generated_at_execution");
