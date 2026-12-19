@@ -2,6 +2,7 @@ import type { EbayEnvironment, Env } from "../config";
 import {
   buildCardListing, type CardForListing, type CardListing, type PlannedPhoto, type PrimaryImageRow,
 } from "../card-listing/builder";
+import { createPolicyOverrides } from "../card-listing/fulfillment";
 import { listingPayloadHash } from "../card-listing/hash";
 import type { InventoryItemPayload, OfferPayload } from "../cdp/payloads";
 import { ApiError, EbayApiError } from "../errors";
@@ -40,7 +41,8 @@ import { resolvePolicies } from "../policies";
 // reports it as `stale` instead of refusing. publish checks the create's hash
 // too, so a card edited after the create cannot go live unreviewed.
 //
-// Policy ids come from env / ebay_config only (resolvePolicies with no
+// Policy ids come from env / ebay_config, or for fulfillment an explicit
+// approved params.fulfillment_policy_id (resolvePolicies request override, no
 // account lookup): nothing is auto-picked on a real run either.
 
 export interface ActionRow {
@@ -198,7 +200,9 @@ const STALE = "stale_approval";
 /** Rebuild a create's listing from current data (card, photos, ebay_config/env policies) with the approved params. */
 async function rebuild(deps: ExecutorDeps, owner: string, card: CardForListing, params: Record<string, unknown>) {
   const [images, config] = await Promise.all([deps.repo.primaryImages(owner, card.id), deps.repo.config(deps.environment)]);
-  const policies = await resolvePolicies({ overrides: {}, env: deps.env, config, lookup: null });
+  // Same overrides as propose.ts: an approved params.fulfillment_policy_id is
+  // sent on the offer and is covered by the payload hash (offer.listingPolicies).
+  const policies = await resolvePolicies({ overrides: createPolicyOverrides(params), env: deps.env, config, lookup: null });
   const input = {
     card, images, price: params.price, policies, marketplaceId: deps.marketplaceId,
     cardCondition: typeof params.card_condition === "string" ? params.card_condition : null,
