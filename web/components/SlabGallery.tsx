@@ -9,6 +9,8 @@ import {
   IDLE_HIDE_MS,
   ROTATE_SECONDS,
   counterLabel,
+  displayChromeAttrs,
+  escapeAction,
   filterCards,
   filterCounts,
   filterPillLabel,
@@ -16,7 +18,9 @@ import {
   gradeLabel,
   gradeTone,
   isTypingTarget,
+  leavesDisplayOnFullscreenChange,
   parsePrefs,
+  requestDisplayFullscreen,
   serializePrefs,
   setLine,
   shortSetLine,
@@ -38,9 +42,11 @@ import {
 //           JS interval, no polling.
 //   STATIC  trophy case: pinned showcase + vault wall. Zero motion.
 //
-// Display mode (⛶ / F): requests real fullscreen, falls back to a CSS display
-// mode when the browser refuses, and sets data attributes on <html> that
-// globals.css uses to collapse the AppShell top bar after 3s idle.
+// Display mode (⛶ / F): requests real fullscreen on document.documentElement
+// (lib/gallery.ts requestDisplayFullscreen), falls back to a CSS display mode
+// when the API is missing or the browser refuses, and sets data attributes on
+// <html> that globals.css uses to collapse the AppShell top bar after 3s idle.
+// Esc leaves in one press in both cases.
 //
 // The cards prop never carries cost basis (lib/gallery.ts toGalleryCard).
 
@@ -144,27 +150,31 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
   const [display, setDisplay] = useState(false);
   const [idle, setIdle] = useState(false);
   const realFullscreen = useRef(false);
+  // True from the click until exit. Lets a fullscreen request that resolves
+  // after the user already left display mode undo itself.
+  const wantDisplay = useRef(false);
+  // Set by the idle effect: shows the chrome and re-arms the 3s hide timer.
+  const wakeChrome = useRef<(() => void) | null>(null);
 
   const enterDisplay = useCallback(async () => {
+    wantDisplay.current = true;
     setDisplay(true);
     setIdle(false);
-    const el = document.documentElement;
-    if (el.requestFullscreen && !document.fullscreenElement) {
-      try {
-        await el.requestFullscreen({ navigationUI: "hide" });
-        realFullscreen.current = true;
-      } catch {
-        // Blocked (iframe, permissions, kiosk): CSS display mode only.
-        realFullscreen.current = false;
-      }
+    // false = API missing / blocked (iframe, permissions, kiosk): CSS display mode only.
+    const granted = await requestDisplayFullscreen(document);
+    if (granted && !wantDisplay.current) {
+      document.exitFullscreen?.()?.catch(() => {});
+      return;
     }
+    realFullscreen.current = granted;
   }, []);
 
   const exitDisplay = useCallback(() => {
+    wantDisplay.current = false;
     setDisplay(false);
     setIdle(false);
     if (realFullscreen.current && document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+      document.exitFullscreen?.()?.catch(() => {});
     }
     realFullscreen.current = false;
   }, []);
@@ -177,9 +187,10 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
   // <html> attributes the shell CSS reads (globals.css, "Slab Gallery").
   useEffect(() => {
     const html = document.documentElement;
-    if (display) html.setAttribute("data-gallery-display", "on");
+    const attrs = displayChromeAttrs(display, idle);
+    if (attrs.display) html.setAttribute("data-gallery-display", "on");
     else html.removeAttribute("data-gallery-display");
-    if (display && idle) html.setAttribute("data-gallery-idle", "on");
+    if (attrs.idle) html.setAttribute("data-gallery-idle", "on");
     else html.removeAttribute("data-gallery-idle");
   }, [display, idle]);
 
@@ -189,7 +200,8 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
       const html = document.documentElement;
       html.removeAttribute("data-gallery-display");
       html.removeAttribute("data-gallery-idle");
-      if (realFullscreen.current && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      wantDisplay.current = false;
+      if (realFullscreen.current && document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {});
     },
     [],
   );
@@ -197,8 +209,9 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
   // Browser Esc (or the OS) left real fullscreen: leave display mode too.
   useEffect(() => {
     function onFs() {
-      if (!document.fullscreenElement && realFullscreen.current) {
+      if (leavesDisplayOnFullscreenChange(document.fullscreenElement, realFullscreen.current)) {
         realFullscreen.current = false;
+        wantDisplay.current = false;
         setDisplay(false);
         setIdle(false);
       }
@@ -220,16 +233,20 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
       setIdle(false);
       arm();
     };
+    wakeChrome.current = wake;
     arm();
     const evs = ["mousemove", "pointerdown", "touchstart", "wheel"] as const;
     for (const e of evs) window.addEventListener(e, wake, { passive: true });
     return () => {
       clearTimeout(t);
+      wakeChrome.current = null;
       for (const e of evs) window.removeEventListener(e, wake);
     };
   }, [display]);
 
-  // F toggles display mode; Esc wakes the chrome, then leaves (CSS fallback).
+  // F toggles display mode. Esc is two-step in display mode: hidden chrome
+  // comes back first, a second Esc (chrome shown) exits. In real fullscreen
+  // the browser usually handles Esc and fullscreenchange above does the exit.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -237,9 +254,14 @@ export default function SlabGallery({ cards, loadError }: { cards: GalleryCard[]
       if (e.key === "f" || e.key === "F") {
         e.preventDefault();
         toggleDisplay();
-      } else if (e.key === "Escape" && display) {
-        if (idle) setIdle(false);
-        else exitDisplay();
+      } else if (e.key === "Escape") {
+        const action = escapeAction(display, idle);
+        if (action === "show") {
+          if (wakeChrome.current) wakeChrome.current();
+          else setIdle(false);
+        } else if (action === "exit") {
+          exitDisplay();
+        }
       }
     }
     window.addEventListener("keydown", onKey);

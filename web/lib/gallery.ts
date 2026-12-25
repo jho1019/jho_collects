@@ -20,6 +20,12 @@ export const GALLERY_FILTER_LABELS: Record<GalleryFilter, string> = {
 export const ROTATE_SECONDS = 8;
 /** Mouse inactivity before display mode hides the chrome (spec 1). */
 export const IDLE_HIDE_MS = 3000;
+/**
+ * Signed photo URL lifetime for /gallery, in seconds (24 hours). The rest of
+ * the app signs for SIGNED_URL_TTL (1 hour); a display wall stays open all
+ * day, and the gallery never polls or refreshes URLs on a timer.
+ */
+export const GALLERY_SIGNED_URL_TTL = 86400;
 /** Upcoming thumbnails in the filmstrip (spec 4: 4–5). */
 export const FILMSTRIP_COUNT = 5;
 
@@ -291,4 +297,67 @@ export function isTypingTarget(t: { tagName?: string; isContentEditable?: boolea
   if (!t) return false;
   const tag = (t.tagName ?? "").toUpperCase();
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!t.isContentEditable;
+}
+
+// ------------------------------------------------------------ display mode
+// ⛶ / F (spec 1). Small decisions pulled out of SlabGallery so they can be
+// tested without a DOM. The component owns the state and the listeners.
+
+/** The slice of `document` the fullscreen helpers touch. */
+export type FullscreenDoc<E = unknown> = {
+  documentElement: E & { requestFullscreen?: (options?: FullscreenOptions) => Promise<void> | void };
+  fullscreenElement: unknown;
+};
+
+/**
+ * Always the whole page (<html>), never the gallery section: the AppShell top
+ * bar must stay inside the fullscreen tree so its idle collapse
+ * (globals.css, html[data-gallery-idle]) still applies.
+ */
+export function fullscreenTarget<E>(doc: FullscreenDoc<E>): FullscreenDoc<E>["documentElement"] {
+  return doc.documentElement;
+}
+
+/**
+ * Request real fullscreen on <html>. Resolves true when the browser granted
+ * it, false when the API is missing, already fullscreen on something else,
+ * throws, or rejects (iframe, permissions policy, kiosk) — the caller then
+ * stays in the CSS display mode. Never rejects.
+ */
+export async function requestDisplayFullscreen(doc: FullscreenDoc): Promise<boolean> {
+  const el = fullscreenTarget(doc);
+  if (typeof el.requestFullscreen !== "function" || doc.fullscreenElement) return false;
+  try {
+    await el.requestFullscreen({ navigationUI: "hide" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * fullscreenchange: leave display mode only when the page was in real
+ * fullscreen that we asked for and the browser (Esc, F11, OS) has now left it.
+ * Entering (fullscreenElement set) and CSS-fallback mode never trigger it.
+ */
+export function leavesDisplayOnFullscreenChange(fullscreenElement: unknown, realFullscreen: boolean): boolean {
+  return realFullscreen && !fullscreenElement;
+}
+
+/**
+ * Esc in display mode is two-step (Daisy's spec §1: hidden chrome "reappears
+ * on mousemove or Esc"): with the chrome idle/hidden, Esc brings it back and
+ * stays in display mode; with the chrome already shown, Esc exits display mode
+ * (and our real fullscreen). In real fullscreen the browser usually consumes
+ * Esc itself and fullscreenchange does the exit. Outside display mode Esc is
+ * left alone.
+ */
+export function escapeAction(display: boolean, idle: boolean): "show" | "exit" | "none" {
+  if (!display) return "none";
+  return idle ? "show" : "exit";
+}
+
+/** Values for <html data-gallery-display / data-gallery-idle>; null = remove. */
+export function displayChromeAttrs(display: boolean, idle: boolean): { display: "on" | null; idle: "on" | null } {
+  return { display: display ? "on" : null, idle: display && idle ? "on" : null };
 }

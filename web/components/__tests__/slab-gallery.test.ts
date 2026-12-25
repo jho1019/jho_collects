@@ -1,24 +1,33 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { SIGNED_URL_TTL } from "@/lib/card-images/constants";
+import { signPaths } from "@/lib/card-images/signed";
 import {
   FILMSTRIP_COUNT,
   GALLERY_CARD_COLUMNS,
   GALLERY_CARD_KEYS,
   GALLERY_PREFS_KEY,
+  GALLERY_SIGNED_URL_TTL,
   IDLE_HIDE_MS,
   ROTATE_SECONDS,
   counterLabel,
+  displayChromeAttrs,
+  escapeAction,
   filterCards,
   filterCounts,
   filterPillLabel,
   formatEstValue,
+  fullscreenTarget,
   gradeLabel,
   gradeTone,
   isGraded,
   isTypingTarget,
   isValidPhotoUrl,
+  leavesDisplayOnFullscreenChange,
   parsePrefs,
+  requestDisplayFullscreen,
   serializePrefs,
   setLine,
   shortSetLine,
@@ -375,7 +384,8 @@ describe("wiring", () => {
   it("fullscreen: button, F key, CSS fallback, Esc", () => {
     expect(client).toContain("⛶");
     expect(client).toContain('e.key === "f" || e.key === "F"');
-    expect(client).toContain("requestFullscreen");
+    expect(client).toContain("requestDisplayFullscreen(document)");
+    expect(read("../../lib/gallery.ts")).toContain("el.requestFullscreen(");
     expect(client).toContain("CSS display mode only");
     expect(client).toContain('e.key === "Escape"');
     expect(client).toContain("isTypingTarget(");
@@ -414,5 +424,117 @@ describe("wiring", () => {
     expect(css).toContain("border: 2px solid #f0b429");
     expect(css).toContain("aspect-ratio: 3 / 4");
     expect(css).toContain("@media (min-width: 1180px)");
+  });
+});
+
+// ---------------------------------------------------------------- QA notes
+
+describe("signed URL TTL: 24h for /gallery, 1h everywhere else", () => {
+  function fakeDb() {
+    const createSignedUrls = vi.fn(async (paths: string[], expiresIn: number) => ({
+      expiresIn,
+      data: paths.map((path) => ({ path, signedUrl: `https://x.supabase.co/sign/${path}?t=1`, error: null })),
+      error: null,
+    }));
+    const from = vi.fn(() => ({ createSignedUrls }));
+    return { db: { storage: { from } } as unknown as SupabaseClient, createSignedUrls };
+  }
+
+  it("constants", () => {
+    expect(GALLERY_SIGNED_URL_TTL).toBe(86400);
+    expect(SIGNED_URL_TTL).toBe(3600);
+  });
+
+  it("signPaths defaults to the existing 1-hour TTL when expiresIn is omitted", async () => {
+    const { db, createSignedUrls } = fakeDb();
+    const out = await signPaths(db, ["a.webp", null, "a.webp", "b.webp"]);
+    expect(createSignedUrls).toHaveBeenCalledTimes(1);
+    expect(createSignedUrls).toHaveBeenCalledWith(["a.webp", "b.webp"], SIGNED_URL_TTL);
+    expect([...out.keys()]).toEqual(["a.webp", "b.webp"]);
+  });
+
+  it("signPaths passes an explicit expiresIn through", async () => {
+    const { db, createSignedUrls } = fakeDb();
+    await signPaths(db, ["a.webp"], GALLERY_SIGNED_URL_TTL);
+    expect(createSignedUrls).toHaveBeenCalledWith(["a.webp"], 86400);
+  });
+
+  it("no paths: no storage call", async () => {
+    const { db, createSignedUrls } = fakeDb();
+    expect((await signPaths(db, [null, undefined])).size).toBe(0);
+    expect(createSignedUrls).not.toHaveBeenCalled();
+  });
+
+  it("/gallery signs with GALLERY_SIGNED_URL_TTL; /inventory keeps the default", () => {
+    const page = read("../../app/(app)/gallery/page.tsx");
+    expect(page).toMatch(/signPaths\(\s*supabase,[\s\S]*?,\s*GALLERY_SIGNED_URL_TTL,?\s*\)/);
+    const inventory = read("../../app/(app)/inventory/page.tsx");
+    expect(inventory).not.toContain("GALLERY_SIGNED_URL_TTL");
+  });
+});
+
+describe("display mode helpers", () => {
+  function fakeDoc(opts: { request?: () => Promise<void>; fullscreenElement?: unknown } = {}) {
+    const documentElement = { tag: "html", requestFullscreen: opts.request ? vi.fn(opts.request) : undefined };
+    return { documentElement, fullscreenElement: opts.fullscreenElement ?? null };
+  }
+
+  it("fullscreens <html>, not the gallery section", () => {
+    const doc = fakeDoc();
+    expect(fullscreenTarget(doc)).toBe(doc.documentElement);
+  });
+
+  it("granted: requests on documentElement and reports real fullscreen", async () => {
+    const doc = fakeDoc({ request: async () => {} });
+    await expect(requestDisplayFullscreen(doc)).resolves.toBe(true);
+    expect(doc.documentElement.requestFullscreen).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejected: falls back to CSS display mode without throwing", async () => {
+    const doc = fakeDoc({ request: async () => Promise.reject(new TypeError("Permissions check failed")) });
+    await expect(requestDisplayFullscreen(doc)).resolves.toBe(false);
+  });
+
+  it("API missing or something else already fullscreen: CSS fallback, no request", async () => {
+    await expect(requestDisplayFullscreen(fakeDoc())).resolves.toBe(false);
+    const busy = fakeDoc({ request: async () => {}, fullscreenElement: {} });
+    await expect(requestDisplayFullscreen(busy)).resolves.toBe(false);
+    expect(busy.documentElement.requestFullscreen).not.toHaveBeenCalled();
+  });
+
+  it("fullscreenchange leaves display mode only when our real fullscreen ended", () => {
+    expect(leavesDisplayOnFullscreenChange(null, true)).toBe(true);
+    expect(leavesDisplayOnFullscreenChange({}, true)).toBe(false); // entering
+    expect(leavesDisplayOnFullscreenChange(null, false)).toBe(false); // CSS fallback
+  });
+
+  it("Esc is two-step in display mode: hidden chrome shows first, then exits", () => {
+    expect(escapeAction(true, true)).toBe("show"); // idle: bring chrome back, stay in display
+    expect(escapeAction(true, false)).toBe("exit"); // chrome shown: leave display mode
+    expect(escapeAction(false, false)).toBe("none");
+    expect(escapeAction(false, true)).toBe("none");
+  });
+
+  it("idle chrome attribute only while in display mode", () => {
+    expect(displayChromeAttrs(false, false)).toEqual({ display: null, idle: null });
+    expect(displayChromeAttrs(false, true)).toEqual({ display: null, idle: null });
+    expect(displayChromeAttrs(true, false)).toEqual({ display: "on", idle: null });
+    expect(displayChromeAttrs(true, true)).toEqual({ display: "on", idle: "on" });
+  });
+
+  it("component uses the helpers, with no rAF or interval", () => {
+    const client = read("../SlabGallery.tsx");
+    expect(client).toContain("requestDisplayFullscreen(document)");
+    expect(client).toContain("leavesDisplayOnFullscreenChange(");
+    expect(client).toContain('addEventListener("fullscreenchange"');
+    expect(client).toContain("escapeAction(display, idle)");
+    expect(client).not.toMatch(/requestAnimationFrame|setInterval/);
+  });
+
+  it("idle display mode gives the hero more room (portrait 64vh, landscape too)", () => {
+    const css = read("../../app/(app)/gallery/gallery.css");
+    expect(css).toMatch(/\.sg\[data-idle\] \.sg-hero-img \{[^}]*height: max\(52vh, min\(64vh, calc\(100dvh - \d+px\)\)\)/);
+    const lg = css.slice(css.indexOf("/* Landscape: hero left"));
+    expect(lg).toMatch(/\.sg\[data-idle\] \.sg-hero-img \{ height: clamp\(/);
   });
 });

@@ -4,6 +4,7 @@ import { primaryFronts } from "@/lib/card-images/precedence";
 import { signPaths } from "@/lib/card-images/signed";
 import {
   GALLERY_CARD_COLUMNS,
+  GALLERY_SIGNED_URL_TTL,
   sortFeatured,
   toGalleryCard,
   type GalleryCard,
@@ -27,7 +28,8 @@ type FrontRow = {
 // Slab Gallery (Daisy's locked spec). One read on page load, no polling:
 // on-hand cards (held / listed) and their card_images rows, the front picked
 // by the same precedence as /inventory (upload, else PSA for a slab), then
-// ONE batch of signed URLs (1 hour, lib/card-images/signed.ts).
+// ONE batch of signed URLs, valid 24 hours (GALLERY_SIGNED_URL_TTL) so a
+// display wall left up all day keeps its photos with no refresh timer.
 //
 // Privacy: GALLERY_CARD_COLUMNS has no cost basis, and toGalleryCard copies an
 // allow-list, so acquisition_cost never reaches the client component.
@@ -51,6 +53,7 @@ export default async function GalleryPage() {
   const signed = await signPaths(
     supabase,
     [...fronts.values()].flatMap((r) => [r.storage_path, r.preview_path, r.thumb_path]),
+    GALLERY_SIGNED_URL_TTL,
   );
 
   const cards: GalleryCard[] = [];

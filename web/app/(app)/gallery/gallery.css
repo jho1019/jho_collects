@@ -278,6 +278,20 @@
   border-radius: 6px;
 }
 
+/* Display mode, idle (chrome hidden, the wall is all slab): the hero grows
+ * from 52vh to 64vh on portrait. The calc() cap keeps the plaque + filmstrip
+ * (~560px at 1080x1920, incl. hero/frame padding) on screen on shorter
+ * portrait screens, so neither axis overflows; it never drops below the
+ * chrome-shown 52vh. Height eases with the chrome
+ * collapse; the landscape rule below overrides it. */
+.sg[data-idle] .sg-hero-img {
+  height: max(52vh, min(64vh, calc(100dvh - 580px)));
+  max-height: 64vh;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sg-hero-img { transition: height 300ms ease; }
+}
+
 /* Foil sheen: one diagonal band sweeping across the frame. */
 .sg-sheen::after {
   content: "";
@@ -401,6 +415,8 @@
    * padding; ~240px edge to edge in display mode, chrome shown). */
   .sg-hero-img { height: clamp(300px, calc(100dvh - 330px), 1000px); max-height: none; }
   .sg[data-display] .sg-hero-img { height: clamp(300px, calc(100dvh - 240px), 1200px); }
+  /* Idle: the gallery bar is gone too (~110px more), so the hero takes it. */
+  .sg[data-idle] .sg-hero-img { height: clamp(300px, calc(100dvh - 120px), 1400px); max-height: none; }
   .sg-plaque { grid-column: 2; grid-row: 1; margin: 22px 22px 0 0; }
   .sg-film {
     grid-column: 2; grid-row: 2;
