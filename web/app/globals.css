@@ -498,6 +498,17 @@ input[type="file"].field-file::file-selector-button {
   padding: 5px 14px;
 }
 
+/* Header action cluster (/inventory: GALLERY + Card Ladder). */
+.pg-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* GALLERY pill: guide shape, mono caps, amber outline (Slab Gallery spec). */
+.btn.guide.gallery-pill {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  border-color: var(--color-amber);
+  color: var(--color-amber);
+}
+.btn.guide.gallery-pill:hover { background: var(--color-amber); color: var(--color-on-amber); }
+
 /* Links: blue, underline offset 3px. */
 .lk { color: var(--color-blue); text-decoration: underline; text-underline-offset: 3px; }
 .lk:hover { text-decoration-thickness: 2px; }
@@ -691,4 +702,45 @@ input[type="file"].field-file::file-selector-button {
 .strip.s3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .strip.s3 > div { grid-column: auto; border-bottom: 0; border-right: 1px solid var(--color-line); }
 .strip.s3 > div:last-child { border-right: 0; }
+}
+
+/*
+ * Slab Gallery display mode (/gallery, ⛶ / F). components/SlabGallery.tsx
+ * sets data-gallery-display on <html> while display mode is on, and
+ * data-gallery-idle after 3s without mouse movement. Unlayered so it beats
+ * the shell's Tailwind utilities. Nothing here applies without the attribute.
+ *
+ *   display: the shell is exactly one viewport tall (no page scroll), the
+ *            mobile tab bar and its bottom padding go away.
+ *   idle:    the top bar collapses (grid 1fr -> 0fr, padding and border to 0)
+ *            and fades; mousemove / Esc clears the attribute and it returns.
+ */
+.shell-top {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.shell-top > header { min-height: 0; }
+html[data-gallery-display] { overflow: hidden; }
+html[data-gallery-display] [data-shell-root] { height: 100dvh; min-height: 0; overflow: hidden; }
+html[data-gallery-display] [data-shell-body] { min-height: 0; padding-bottom: 0; }
+html[data-gallery-display] [data-shell-chrome="bottom"] { display: none; }
+html[data-gallery-display] .shell-top { transition: grid-template-rows 300ms ease, opacity 300ms ease; }
+html[data-gallery-display] .shell-top > header {
+  transition: padding 300ms ease, border-width 300ms ease, box-shadow 300ms ease;
+}
+html[data-gallery-display][data-gallery-idle] .shell-top {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+html[data-gallery-display][data-gallery-idle] .shell-top > header {
+  overflow: hidden;
+  padding-block: 0;
+  border-bottom-width: 0;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-gallery-display] .shell-top,
+  html[data-gallery-display] .shell-top > header { transition: none; }
 }
