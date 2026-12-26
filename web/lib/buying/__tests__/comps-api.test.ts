@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/ebay-api/errors";
-import { handleGet, handlePost, parseCompPost, parseCompQuery } from "../comps-api";
+import { IMPORT_SOURCES, handleGet, handlePost, parseCompPost, parseCompQuery } from "../comps-api";
 import { fakeDb } from "./fake-db";
 
 const NOW = new Date("2026-12-26T07:30:00Z"); // still Dec 25 in LA
@@ -282,20 +282,42 @@ describe("handlePost (extended)", () => {
     expect(f.log.some((l) => l.table === "comps" && l.cols === "id")).toBe(false);
   });
 
-  it("any non-manual source ('ebay sold') updates the same-day row in place", async () => {
+  it("IMPORT_SOURCES is exactly pricecharting (matches 036's index predicate)", () => {
+    expect([...IMPORT_SOURCES]).toEqual(["pricecharting"]);
+  });
+
+  it("'ebay sold' is append-only: two same-day comps both insert; never looks up or updates", async () => {
     const f = fakeDb(seed());
     const a = await handlePost(f.db, input({ source: "ebay sold", comp_price: 240 }));
     const b = await handlePost(f.db, input({ source: "ebay sold", comp_price: 255 }));
-    expect([a.status, b.status]).toEqual([201, 200]);
-    expect(b.body).toMatchObject({ action: "updated", comp: { id: a.body.comp.id, price: 255 } });
-    expect(f.log.filter((l) => l.op === "update").length).toBe(1);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect([a.body.action, b.body.action]).toEqual(["inserted", "inserted"]);
+    expect(a.body.comp.id).not.toBe(b.body.comp.id);
+    expect([a.body.comp.price, b.body.comp.price]).toEqual([240, 255]);
+    expect(f.log.filter((l) => l.op === "insert").length).toBe(2);
+    expect(f.log.some((l) => l.op === "update")).toBe(false);
+    expect(f.log.some((l) => l.table === "comps" && l.cols === "id")).toBe(false);
+    expect(f.tables.comps.filter((c) => c.source === "ebay sold" && c.observed_on === "2026-12-20").length).toBe(2);
   });
 
-  it("non-manual source same day updates in place by id; different day or source inserts", async () => {
+  it("any other non-import source (e.g. '130point') is append-only too", async () => {
+    const f = fakeDb(seed());
+    const a = await handlePost(f.db, input({ source: "130point" }));
+    const b = await handlePost(f.db, input({ source: "130point" }));
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(f.log.some((l) => l.op === "update")).toBe(false);
+  });
+
+  it("pricecharting same day updates in place by id; different day or source inserts", async () => {
     const f = fakeDb(seed());
     const a = await handlePost(f.db, input({ notes: "first" }));
     const b = await handlePost(f.db, input({ comp_price: 270 }));
+    expect(a.body.comp.source).toBe("pricecharting");
+    expect(b.status).toBe(200);
     expect(b.body).toMatchObject({ action: "updated", comp: { id: a.body.comp.id, price: 270, notes: "first" } });
+    const upd = f.log.find((l) => l.op === "update")!;
+    expect(upd.filters).toEqual(expect.arrayContaining([["id", a.body.comp.id]]));
+    expect(f.tables.comps.filter((c) => c.source === "pricecharting" && c.observed_on === "2026-12-20").length).toBe(1);
     const c2 = await handlePost(f.db, input({ observed_on: "2026-12-21" }));
     expect(c2.status).toBe(201);
     expect(c2.body.comp.id).not.toBe(a.body.comp.id);

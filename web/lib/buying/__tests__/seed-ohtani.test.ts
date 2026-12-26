@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { IMPORT_SOURCES } from "../comps-api";
 import {
   executeRefusal,
   isLocalHost,
@@ -280,6 +281,18 @@ describe("idempotency", () => {
     ];
     const p = buildSeedPlan(rows, comps, { userId: USER });
     expect(p.comps.find((c) => c.buying_list_id === 11)!.action).toBe("insert");
+  });
+  it("same-day 'ebay sold' comps are not reused; baseline source is a 036 import source", () => {
+    expect(IMPORT_SOURCES.has(BASELINE_COMP_SOURCE)).toBe(true);
+    const rows = fixture();
+    const comps: ExistingComp[] = [
+      { id: 1, buying_list_id: 11, source: "ebay sold", observed_on: "2026-12-25", price: "1" },
+      { id: 2, buying_list_id: 11, source: "ebay sold", observed_on: "2026-12-25", price: "2" },
+    ];
+    const p = buildSeedPlan(rows, comps, { userId: USER });
+    const c = p.comps.find((x) => x.buying_list_id === 11)!;
+    expect(c.action).toBe("insert");
+    expect(c.row.source).toBe("pricecharting");
   });
 });
 

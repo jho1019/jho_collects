@@ -61,6 +61,12 @@ export const SOURCE_MAX = 100;
 export const URL_MAX = 2000;
 export const NOTION_ID_MAX = 200;
 export const DEFAULT_SOURCE = "pricecharting";
+/**
+ * Import sources: one comp per (item, source, day), updated in place on a
+ * re-run. Must match the predicate of 036's comps_item_source_day_uniq
+ * (`where source = 'pricecharting'`). Every other source is append-only.
+ */
+export const IMPORT_SOURCES: ReadonlySet<string> = new Set(["pricecharting"]);
 
 const TARGET_COLUMNS_BASE = "id, user_id, title, purpose, status, max_price, set_name, card_number";
 const TARGET_COLUMNS_EXTENDED = `${TARGET_COLUMNS_BASE}, notion_page_id`;
@@ -309,16 +315,19 @@ export async function handlePost(db: CompsDb, input: CompPostInput): Promise<Com
     body: { action, comp: normalizeCompRow(data as Record<string, unknown>), target_id: target.id },
   });
 
-  // 'manual' comps are append-only observations: always a new row.
-  if (input.source === "manual") {
+  // Non-import sources ('manual', 'ebay sold', ...) are append-only
+  // observations: always a new row, several per item per day allowed.
+  if (!IMPORT_SOURCES.has(input.source)) {
     const res = await insert();
     if (res.error || !res.data) dbError("comp insert", res.error);
     return done("inserted", res.data);
   }
 
-  // Every other source: one row per (item, source, day) — update it by id if
-  // it exists, else insert. Select-then-write, never .upsert(): the 036
-  // unique index is partial, and every UPDATE stays bound to one id.
+  // Import sources: one row per (item, source, day) — update it by id if it
+  // exists, else insert. Select-then-write, never .upsert(): the 036 unique
+  // index is partial (source = 'pricecharting'), and every UPDATE stays bound
+  // to one id. Pre-036 there is no index, so this select-then-write is the
+  // only guard.
   const findExisting = async (): Promise<number | null> => {
     const res = await db
       .from("comps")

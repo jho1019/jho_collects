@@ -20,13 +20,15 @@
 --                                    null or >= 0 (comps_max_buy_price_nonneg)
 --   comps.source_url                 where the comp came from
 --   comps_item_source_day_uniq       one comp per (item, source, day) for
---                                    every non-manual source
+--                                    source = 'pricecharting' only
 --
--- 'manual' (and a null source) stays append-only: several manual comps per
--- item per day are allowed, as before (017's comment: observations, never an
--- overwritten value). Every other source is one-per-item-per-day, so
+-- Only 'pricecharting' (the import source) is one-per-item-per-day, so
 -- re-running an import is idempotent: the API finds the day's row and updates
--- it by id instead of inserting a duplicate.
+-- it by id instead of inserting a duplicate. Every other source ('manual',
+-- 'ebay sold', '130point', ..., and a null source) stays append-only: several
+-- same-day comps per item are allowed, as before (017's comment: observations,
+-- never an overwritten value). That lets the comp-entry skill log several
+-- same-day 'ebay sold' sales for one card. Decided by Johnny 2026-12-25.
 --
 -- Prod was read (read-only) before this was written: all 7 existing comps
 -- rows are source = 'manual', so the partial unique index builds cleanly.
@@ -57,7 +59,7 @@ end $$;
 
 create unique index if not exists comps_item_source_day_uniq
   on comps (buying_list_id, source, observed_on)
-  where source is not null and source <> 'manual';
+  where source = 'pricecharting';
 
 comment on column comps.max_buy_price is
   'Max buy (all-in) ceiling in effect when this comp was observed ("Max then"). History only: buying_targets still reads buying_list.max_price.';

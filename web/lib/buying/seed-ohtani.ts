@@ -21,7 +21,8 @@
 // - One baseline comp per target: source 'pricecharting', observed_on
 //   2026-12-25. If that (item, source, day) comp exists it is updated by id
 //   (or reported unchanged), never duplicated — 036's
-//   comps_item_source_day_uniq would refuse a duplicate anyway.
+//   comps_item_source_day_uniq (where source = 'pricecharting') would refuse
+//   a duplicate anyway.
 // - Ambiguous attribute matches are skipped (no write) and reported.
 //
 // Idempotent: after an execute, every target matches by notion_page_id and
