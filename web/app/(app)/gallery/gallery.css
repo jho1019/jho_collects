@@ -239,10 +239,11 @@
   grid-template-rows: minmax(0, 1fr) auto auto;
 }
 
-/* Stage: spotlight + slab. min-height keeps it ~65% of a portrait screen. */
+/* Stage: spotlight + slab. min-height is sized just around the 42vh card
+ * (plus frame/stage padding) so it stays centered without a dead gap. */
 .sg-hero {
   position: relative;
-  min-height: min(56vh, 1100px);
+  min-height: min(46vh, 1100px);
   display: grid;
   place-items: center;
   padding: 28px 16px 18px;
@@ -266,12 +267,12 @@
     inset 0 1px 0 rgb(255 255 255 / 0.06);
   overflow: hidden;
 }
-/* Fixed 52vh tall so a 480–672px source still fills the stage; width
+/* Fixed 42vh tall so a 480–672px source still fills the stage; width
  * follows the aspect ratio, capped to the column (contain letterboxes then). */
 .sg-hero-img {
   display: block;
-  height: 52vh;
-  max-height: 52vh;
+  height: 42vh;
+  max-height: 42vh;
   width: auto;
   max-width: 100%;
   object-fit: contain;
@@ -279,14 +280,14 @@
 }
 
 /* Display mode, idle (chrome hidden, the wall is all slab): the hero grows
- * from 52vh to 64vh on portrait. The calc() cap keeps the plaque + filmstrip
+ * from 42vh to 50vh on portrait. The calc() cap keeps the plaque + filmstrip
  * (~560px at 1080x1920, incl. hero/frame padding) on screen on shorter
  * portrait screens, so neither axis overflows; it never drops below the
- * chrome-shown 52vh. Height eases with the chrome
+ * chrome-shown 42vh. Height eases with the chrome
  * collapse; the landscape rule below overrides it. */
 .sg[data-idle] .sg-hero-img {
-  height: max(52vh, min(64vh, calc(100dvh - 580px)));
-  max-height: 64vh;
+  height: max(42vh, min(50vh, calc(100dvh - 580px)));
+  max-height: 50vh;
 }
 @media (prefers-reduced-motion: no-preference) {
   .sg-hero-img { transition: height 300ms ease; }
