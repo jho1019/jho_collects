@@ -410,7 +410,7 @@ describe("wiring", () => {
     expect(css).toContain("translateY(12px)");
     expect(css).toContain("sg-countdown 8s linear");
     expect(css).toContain("rgba(76, 141, 255, 0.16)");
-    expect(css).toContain("max-height: 52vh");
+    expect(css).toContain("max-height: 42vh");
     expect(css).toContain("object-fit: contain");
     expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.sg-live \.sg-tilt/);
   });
@@ -531,9 +531,9 @@ describe("display mode helpers", () => {
     expect(client).not.toMatch(/requestAnimationFrame|setInterval/);
   });
 
-  it("idle display mode gives the hero more room (portrait 64vh, landscape too)", () => {
+  it("idle display mode gives the hero more room (portrait 50vh, landscape too)", () => {
     const css = read("../../app/(app)/gallery/gallery.css");
-    expect(css).toMatch(/\.sg\[data-idle\] \.sg-hero-img \{[^}]*height: max\(52vh, min\(64vh, calc\(100dvh - \d+px\)\)\)/);
+    expect(css).toMatch(/\.sg\[data-idle\] \.sg-hero-img \{[^}]*height: max\(42vh, min\(50vh, calc\(100dvh - \d+px\)\)\)[^}]*max-height: 50vh/);
     const lg = css.slice(css.indexOf("/* Landscape: hero left"));
     expect(lg).toMatch(/\.sg\[data-idle\] \.sg-hero-img \{ height: clamp\(/);
   });
