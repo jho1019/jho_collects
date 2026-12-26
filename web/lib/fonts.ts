@@ -27,7 +27,7 @@ export const displayFont = Big_Shoulders({
 export const monoFont = IBM_Plex_Mono({
   subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-plex-mono",
 });
 

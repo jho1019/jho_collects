@@ -71,6 +71,12 @@ export default async function InventoryPage({
           )}
         </p>
       </div>
+      <div className="pg-head-actions">
+        {/* Slab Gallery entry (Daisy's gallery spec §1): a header pill, not
+            a top-nav tab, so the portrait top bar stays one row. */}
+        <Link href="/gallery" className="btn guide gallery-pill">
+          GALLERY
+        </Link>
       <a
         href="https://app.cardladder.com/collection"
         target="_blank"
@@ -80,6 +86,7 @@ export default async function InventoryPage({
         Card Ladder
         <span aria-hidden>↗</span>
       </a>
+      </div>
     </header>
   );
 

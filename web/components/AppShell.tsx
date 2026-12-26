@@ -94,7 +94,10 @@ export default function AppShell({
   const moreActive = MORE.some((d) => isActive(d.href));
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div data-shell-root className="flex min-h-screen flex-col">
+      {/* data-shell-chrome: /gallery display mode collapses this wrapper after
+          3s idle (globals.css, "Slab Gallery display mode"). */}
+      <div data-shell-chrome="top" className="shell-top relative z-30">
       <header className="relative z-30 flex items-center gap-2.5 border-b-[3px] border-shadow bg-bar px-3.5 py-2.5 shadow-[inset_0_-1px_0_var(--color-line)] sm:gap-4 sm:px-5 md:max-[960px]:gap-3 xl:px-7">
         <Link
           href="/"
@@ -193,13 +196,15 @@ export default function AppShell({
           </div>
         </div>
       </header>
+      </div>
 
       {/* Bottom padding below sm keeps the fixed tab bar off the last row. */}
-      <div className="flex flex-1 flex-col pb-24 sm:pb-0">{children}</div>
+      <div data-shell-body className="flex flex-1 flex-col pb-24 sm:pb-0">{children}</div>
 
       {/* Mobile bottom tab bar. */}
       <nav
         aria-label="Primary"
+        data-shell-chrome="bottom"
         className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t-[3px] border-shadow bg-bar px-1.5 pt-2 pb-[max(14px,env(safe-area-inset-bottom))] sm:hidden"
       >
         {TABS.map((d) => {
