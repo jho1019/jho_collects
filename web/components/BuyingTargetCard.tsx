@@ -6,12 +6,17 @@ import CompInput from "@/components/CompInput";
 import CopyTitle from "@/components/CopyTitle";
 import RowNotes from "@/components/RowNotes";
 import CardImageLightbox from "@/components/CardImageLightbox";
+import { computeTrend, type CompPoint } from "@/lib/buying/comp-history";
+import MobilePriceTrend from "@/components/buying/MobilePriceTrend";
+import { DeltaBadge } from "@/components/buying/shared";
 
 // Mobile row for the buying list (Phase 12). The table this stands in for
 // packs five columns per card — fine on a laptop, unreadable at phone width.
 // At a show the only thing worth seeing at a glance is "is this the card I'm
 // hunting" — image and title — so everything else (comp, target price,
-// notes, listing links) sits behind one "See more" toggle per row.
+// price trend, notes, listing links) sits behind one "See more" toggle per
+// row. The collapsed row adds only a delta chip (2+ comps), no sparkline,
+// so the title stays readable at 390px.
 export default function BuyingTargetCard({
   id,
   title,
@@ -25,6 +30,7 @@ export default function BuyingTargetCard({
   soldUrl,
   searchUrl,
   pointUrl,
+  comps,
 }: {
   id: number;
   title: string;
@@ -32,14 +38,17 @@ export default function BuyingTargetCard({
   latestComp: number | null;
   compAgeDays: number | null;
   isStale: boolean;
-  maxAllIn: string | number | null;
+  maxAllIn: number | null;
   isManual: boolean;
   notes: string | null;
   soldUrl: string;
   searchUrl: string;
   pointUrl: string;
+  /** Newest first. */
+  comps: CompPoint[];
 }) {
   const [open, setOpen] = useState(false);
+  const trend = computeTrend(comps);
 
   return (
     <div className="cellrow min-w-0 !p-0">
@@ -63,6 +72,7 @@ export default function BuyingTargetCard({
           />
         )}
         <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{title}</span>
+        {comps.length >= 2 && <DeltaBadge trend={trend} className="shrink-0 whitespace-nowrap" />}
         <span
           className={`shrink-0 text-ink-muted transition-transform ${open ? "rotate-180" : ""}`}
           aria-hidden
@@ -111,6 +121,8 @@ export default function BuyingTargetCard({
               {isManual && <span className="ml-1 text-[11.5px] text-ink-muted">manual</span>}
             </span>
           </div>
+
+          <MobilePriceTrend comps={comps} maxAllIn={maxAllIn} />
 
           <div>
             <span className="mb-1 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-amber">

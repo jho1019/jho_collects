@@ -1,13 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
-import { usd } from "@/lib/format";
-import CompInput from "@/components/CompInput";
-import CopyTitle from "@/components/CopyTitle";
-import RowNotes from "@/components/RowNotes";
 import GuideLink from "@/components/GuideLink";
 import AddCardModal from "@/components/AddCardModal";
-import CardImageLightbox from "@/components/CardImageLightbox";
 import CollapsibleSection from "@/components/CollapsibleSection";
 import BuyingTargetCard from "@/components/BuyingTargetCard";
+import BuyingTable, { type BuyingRow } from "@/components/buying/BuyingTable";
+import { fetchCompsForTargets, groupCompsByTarget } from "@/lib/buying/comp-history";
 
 export const dynamic = "force-dynamic";
 
@@ -75,12 +72,43 @@ export default async function BuyingPage() {
     }
   }
 
+  // Comp history for the trend column / drawers, under the owner's session
+  // (RLS). Never throws; on error every row just renders an empty history.
+  const targetRows = (targets ?? []) as Target[];
+  const { comps, error: compsError } =
+    targetRows.length > 0
+      ? await fetchCompsForTargets(
+          supabase,
+          targetRows.map((t) => t.id),
+        )
+      : { comps: [], error: null };
+  const compsByTarget = groupCompsByTarget(comps);
+
+  // Everything the client rows need, resolved here so props stay plain data.
+  function toRow(t: Target): BuyingRow {
+    return {
+      id: t.id,
+      title: t.title,
+      img: t.image_path ? imageUrls.get(t.image_path) : undefined,
+      latestComp: t.latest_comp == null ? null : Number(t.latest_comp),
+      compAgeDays: t.comp_age_days,
+      isStale: t.is_stale,
+      maxAllIn: t.max_all_in == null ? null : Number(t.max_all_in),
+      isManual: t.is_manual,
+      notes: t.notes,
+      soldUrl: ebaySoldUrl(t.title),
+      searchUrl: safeUrl(t.search_url) ?? ebaySearchUrl(t.title),
+      pointUrl: POINT130_URL,
+      comps: compsByTarget.get(t.id) ?? [],
+    };
+  }
+
   // One table per purpose — pc and flip/"Investing" — not one per set. Each
   // set used to get its own bordered sub-table; that's what "separate
   // sections for each card's type" meant to fix.
-  const grouped = new Map<string, Target[]>();
-  for (const t of (targets ?? []) as Target[]) {
-    grouped.set(t.purpose, [...(grouped.get(t.purpose) ?? []), t]);
+  const grouped = new Map<string, BuyingRow[]>();
+  for (const t of targetRows) {
+    grouped.set(t.purpose, [...(grouped.get(t.purpose) ?? []), toRow(t)]);
   }
   // Both sections always render, even with zero rows — otherwise collapsing
   // the only section that currently has cards leaves nothing on the page.
@@ -111,6 +139,12 @@ export default async function BuyingPage() {
         </p>
       )}
 
+      {compsError && !error && (
+        <p className="text-[11.5px] text-ink-muted" role="status">
+          Comp history unavailable right now — trends and drawers are empty.
+        </p>
+      )}
+
       {(targets ?? []).length === 0 && !error && (
         <p className="board bd text-sm text-ink-muted">
           Nothing on the buying list yet. Tell Claude what you&rsquo;re hunting
@@ -133,107 +167,12 @@ export default async function BuyingPage() {
                 grows to the nowrap title's max-content and pushed rows past
                 the board at 390 (spec 17.3 #2). */}
             <div className="board bd grid min-w-0 grid-cols-1 gap-2.5 sm:hidden">
-              {rows.map((t) => {
-                const url = safeUrl(t.search_url) ?? ebaySearchUrl(t.title);
-                const img = t.image_path ? imageUrls.get(t.image_path) : undefined;
-                return (
-                  <BuyingTargetCard
-                    key={t.id}
-                    id={t.id}
-                    title={t.title}
-                    img={img}
-                    latestComp={t.latest_comp == null ? null : Number(t.latest_comp)}
-                    compAgeDays={t.comp_age_days}
-                    isStale={t.is_stale}
-                    maxAllIn={t.max_all_in}
-                    isManual={t.is_manual}
-                    notes={t.notes}
-                    soldUrl={ebaySoldUrl(t.title)}
-                    searchUrl={url}
-                    pointUrl={POINT130_URL}
-                  />
-                );
-              })}
+              {rows.map((t) => (
+                <BuyingTargetCard key={t.id} {...t} />
+              ))}
             </div>
             <div className="board bd-tight hidden overflow-x-auto sm:block">
-              <table className="tb">
-                <thead>
-                  <tr>
-                    <th>Card</th>
-                    <th className="r">Comp</th>
-                    <th className="r">Target price</th>
-                    <th>Recent sales</th>
-                    <th>Listings</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((t) => {
-                    const url = safeUrl(t.search_url) ?? ebaySearchUrl(t.title);
-                    const img = t.image_path ? imageUrls.get(t.image_path) : undefined;
-                    return (
-                      <tr key={t.id}>
-                        <td>
-                          <div className="flex items-center gap-3.5">
-                            {img && <CardImageLightbox src={img} alt={t.title} size="sm" />}
-                            <div className="min-w-0">
-                              <CopyTitle title={t.title}>{t.title}</CopyTitle>
-                              <RowNotes itemId={t.id} initialNotes={t.notes} />
-                            </div>
-                          </div>
-                        </td>
-                        <td className="r">
-                          <CompInput
-                            itemId={t.id}
-                            current={t.latest_comp == null ? null : Number(t.latest_comp)}
-                            stale={t.is_stale}
-                            ageLabel={
-                              <>
-                                {t.comp_age_days === 0 ? "today" : `${t.comp_age_days}d old`}
-                                {t.is_stale ? " · stale" : ""}
-                              </>
-                            }
-                          />
-                        </td>
-                        <td className="r whitespace-nowrap">
-                          {t.max_all_in == null ? "—" : usd(t.max_all_in)}
-                          {t.is_manual && (
-                            <span className="block text-[11.5px] text-ink-muted">manual</span>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          <a
-                            href={ebaySoldUrl(t.title)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk"
-                          >
-                            eBay
-                          </a>
-                          <span className="text-ink-muted"> · </span>
-                          <a
-                            href={POINT130_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk"
-                          >
-                            130point
-                          </a>
-                        </td>
-                        <td>
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk"
-                          >
-                            eBay
-                          </a>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <BuyingTable rows={rows} />
             </div>
             </>
             )}
