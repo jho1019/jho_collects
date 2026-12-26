@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { fetchCompsForTargets, type CompPoint } from "@/lib/buying/comp-history";
 import { createClient } from "@/lib/supabase/server";
 
 // Adds one dated comp observation. Never overwrites: each entry is a new row
@@ -10,13 +11,16 @@ export async function addComp(
   buyingListId: number,
   price: number,
 ): Promise<{ error?: string }> {
-  if (!Number.isFinite(price) || price <= 0 || price >= 100_000_000) {
+  // Checked after rounding to cents: 99_999_999.996 would round to
+  // 100000000.00 and overflow numeric(10,2).
+  const cents = Math.round(price * 100) / 100;
+  if (!Number.isFinite(price) || cents <= 0 || cents >= 100_000_000) {
     return { error: "Enter a price above $0." };
   }
   const supabase = await createClient();
   const { error } = await supabase.from("comps").insert({
     buying_list_id: buyingListId,
-    price: Math.round(price * 100) / 100,
+    price: cents,
     source: "manual",
   });
   if (error) return { error: error.message };
@@ -24,24 +28,18 @@ export async function addComp(
   return {};
 }
 
-export type CompHistoryRow = {
-  id: number;
-  price: number;
-  source: string | null;
-  observed_on: string;
-};
+// Same shape as CompPoint, which carries the 036 fields (null before 036 is
+// applied). /buying itself loads history server-side in page.tsx; this action
+// remains for on-demand single-item reads.
+export type CompHistoryRow = CompPoint;
 
 // Full comp history for one item, newest first — nothing is ever overwritten,
-// so this is every price ever entered, not just the latest.
+// so this is every price ever entered, not just the latest. Works before and
+// after schema/036 (extended columns, falling back to the base ones).
 export async function getCompHistory(buyingListId: number): Promise<CompHistoryRow[]> {
   const supabase = await createClient();
-  const { data } = await supabase
-    .from("comps")
-    .select("id, price, source, observed_on")
-    .eq("buying_list_id", buyingListId)
-    .order("observed_on", { ascending: false })
-    .order("created_at", { ascending: false });
-  return (data ?? []).map((r) => ({ ...r, price: Number(r.price) }));
+  const { comps } = await fetchCompsForTargets(supabase, [buyingListId]);
+  return comps;
 }
 
 // Edits the note on an existing row. Always with a WHERE — one row by id.

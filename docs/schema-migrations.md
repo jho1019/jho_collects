@@ -31,6 +31,7 @@ Source: read-only dump of the live project on 2026-11-27
 | `033_card_images.sql` | not applied | Card photos: `card_images`, `put_card_image`, `swap_card_image_sides`, `card_primary_images`; bucket DELETE policy and 15 MiB limit. Needs 031 (and 019/020). Does not need 026 or 032. Do not apply without Johnny's go-ahead. |
 | `034_sealed_images.sql` | not applied in prod | Sealed product photos: `sealed_product_key()`, `sealed_products.product_key` / `hide_stock_image`, `sealed_images`, `put_sealed_image()`, rename re-key trigger, `sealed_display_images`, private `sealed-images` bucket. Needs only 028 (not 029–033). Applied to the LOCAL stack only (twice, idempotent). Apply with `apply_migration`, name `034_sealed_images`. Do not apply without Johnny's go-ahead. |
 | `035_ebay_create_listings.sql` | not applied in prod | Card -> eBay listing: `listing_actions.action` allows `publish`; publish targets a card like create; `listing_actions_create_price_check` (create needs `params.price`); `listing_actions_publish_pc_guard` trigger; `listing_events.action` allows `create` / `publish` and gains `action_id` / `card_id`; new `ebay_listing_images` (Media API uploads per card/side/sha256, service role only). Needs 024 and 030. Applied to the LOCAL stack only (twice, idempotent). Apply with `apply_migration`, name `035_ebay_create_listings`. Do not apply without Johnny's go-ahead. |
+| `036_buying_comp_history.sql` | not applied in prod | Buying-list comp history: `buying_list.notion_page_id` (unique when set), `comps.max_buy_price` ("Max then", `comps_max_buy_price_nonneg`) and `comps.source_url`, partial unique `comps_item_source_day_uniq` (one comp per item/source/day for every non-`manual` source; `manual` stays append-only). **Resolve before applying:** see the open decision under "Applying 036". No new table; `comps_history`, `transactions` and `buying_targets` untouched. Needs only 017. Apply with `apply_migration`, name `036_buying_comp_history`. Do not apply without Johnny's go-ahead. |
 
 `schema_migrations` had 37 rows on 2026-11-27.
 
@@ -290,6 +291,65 @@ storage policies for SELECT / INSERT / UPDATE only (no DELETE).
     where table_name = 'listing_events' and column_name in ('action_id', 'card_id');  -- 2 rows
    select relrowsecurity from pg_class where relname = 'ebay_listing_images';         -- true
    ```
+
+## Applying 036
+
+> **Not applied in prod.** Do not apply without Johnny's go-ahead. Needs only
+> 017 (live). Independent of 026 and 031–035; it does not touch
+> `comps_history`, `transactions` or the `buying_targets` view.
+
+Prod was read (read-only) on 2026-12-25 before this was written: all 7
+`comps` rows are `source = 'manual'`, so `comps_item_source_day_uniq` (which
+covers `source is not null and source <> 'manual'`) builds cleanly.
+
+> **Resolve before applying — open decision for Johnny.** The `comp-entry`
+> skill writes pasted sold prices as one row per observation with
+> `source = 'ebay sold'`. Once `comps_item_source_day_uniq` exists, two such
+> sales for the same card on the same day fail with `23505`. Before 036 goes
+> to prod, pick one:
+>
+> - **Narrow the index predicate to import sources** (e.g.
+>   `where source in ('pricecharting')`) and make the API's update-in-place
+>   branch in `web/lib/buying/comps-api.ts` match it; or
+> - **Change the `comp-entry` skill** to write those per-sale rows as
+>   `source = 'manual'`.
+>
+> Not decided yet. As written, 036 and the API implement the agreed spec
+> (`manual` always inserts; every other source updates the same-day row in
+> place).
+
+Pre-flight, immediately before applying — must return 0 rows:
+
+```sql
+select buying_list_id, source, observed_on, count(*) from comps
+ where source is not null and source <> 'manual'
+ group by 1, 2, 3 having count(*) > 1;
+```
+
+1. Apply `schema/036_buying_comp_history.sql` with `apply_migration`, name
+   **`036_buying_comp_history`**, query = the file's contents verbatim. Safe
+   to run twice (the second run changes nothing). It writes no rows.
+2. Verify:
+   ```sql
+   select table_name, column_name, data_type, numeric_precision, numeric_scale
+     from information_schema.columns
+    where (table_name = 'buying_list' and column_name = 'notion_page_id')
+       or (table_name = 'comps' and column_name in ('max_buy_price', 'source_url'))
+    order by 1, 2;
+     -- 3 rows: buying_list.notion_page_id text; comps.max_buy_price numeric(10,2);
+     -- comps.source_url text
+   select pg_get_constraintdef(oid) from pg_constraint
+    where conname = 'comps_max_buy_price_nonneg';
+     -- CHECK (((max_buy_price IS NULL) OR (max_buy_price >= (0)::numeric)))
+   select indexname, indexdef from pg_indexes
+    where indexname in ('buying_list_notion_page_id_uniq', 'comps_item_source_day_uniq');
+     -- 2 rows, both UNIQUE and partial (WHERE ... IS NOT NULL / source IS NOT NULL AND source <> 'manual')
+   select count(*) from comps;                      -- 7 (unchanged)
+   select count(*) from buying_list where notion_page_id is not null;  -- 0 until the seed runs
+   ```
+3. Only after this is applied may `web/scripts/seed-buying-ohtani.ts` run with
+   `--execute`; before it, the script's dry run reports "migration 036 not
+   applied" and `--execute` refuses.
 
 ## New migrations from here
 
